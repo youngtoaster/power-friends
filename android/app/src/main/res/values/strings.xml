@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">POWER FRIENDS</string>
+    <string name="title_activity_main">POWER FRIENDS</string>
+    <string name="package_name">com.powerfriends.game</string>
+    <string name="custom_url_scheme">com.powerfriends.game</string>
+</resources>

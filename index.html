@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>POWER FRIENDS</title>
+  <link rel="icon" type="image/x-icon" href="favicon.ico">
+  <style>
+    @font-face {
+      font-family: 'Bangers';
+      src: url('assets/fonts/Bangers-Regular.ttf') format('truetype');
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'ChakraPetch';
+      src: url('assets/fonts/ChakraPetch-Bold.ttf') format('truetype');
+      font-weight: 700;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'VarelaRound';
+      src: url('assets/fonts/VarelaRound-Regular.ttf') format('truetype');
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+      overscroll-behavior: none;
+      background: #10172a;
+      font-family: 'VarelaRound', sans-serif;
+      color: #ffffff;
+    }
+
+    #game-canvas {
+      display: block;
+      width: 100vw;
+      height: 100dvh;
+      touch-action: none;
+    }
+
+    #ui-root {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .comic-btn {
+      pointer-events: auto;
+      font-family: 'Bangers', sans-serif;
+      letter-spacing: 0.05em;
+      border: 3px solid #12141e;
+      border-radius: 10px;
+      box-shadow: 0 4px 0 #12141e;
+      cursor: pointer;
+      min-height: 44px;
+      transition: transform 0.08s ease, box-shadow 0.08s ease, filter 0.1s ease;
+    }
+    .comic-btn:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 6px 0 #12141e;
+      filter: brightness(1.06);
+    }
+    .comic-btn:active {
+      transform: translateY(2px);
+      box-shadow: 0 2px 0 #12141e;
+    }
+    .comic-btn:focus-visible {
+      outline: 3px solid #ffd83b;
+      outline-offset: 2px;
+    }
+    .comic-btn:disabled {
+      opacity: 0.48;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    .comic-plate {
+      background: rgba(16, 22, 42, 0.88);
+      border: 3px solid #12141e;
+      border-radius: 12px;
+      box-shadow: 4px 4px 0 #12141e;
+    }
+
+    .pf-logo-img {
+      width: min(390px, 78vw);
+      max-height: 22dvh;
+      height: auto;
+      object-fit: contain;
+      filter: drop-shadow(0 6px 0 #12141e) drop-shadow(0 12px 24px rgba(10, 14, 28, 0.55));
+      pointer-events: none;
+    }
+
+    .title-shell {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      justify-content: flex-start;
+      padding: max(20px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(32px, env(safe-area-inset-left));
+      background: linear-gradient(90deg, rgba(12, 18, 36, 0.72) 0%, rgba(12, 18, 36, 0.36) 36%, rgba(12, 18, 36, 0.02) 62%, rgba(12, 18, 36, 0.0) 100%);
+      pointer-events: auto;
+      z-index: 12;
+    }
+
+    .title-panel {
+      width: min(372px, 37vw);
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 12px;
+    }
+
+    .title-mode-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      width: 100%;
+    }
+
+    @media (max-width: 780px) {
+      .title-shell {
+        flex-direction: column;
+        justify-content: space-between;
+        padding: max(10px, env(safe-area-inset-top)) 14px max(14px, env(safe-area-inset-bottom));
+        background: linear-gradient(180deg, rgba(12, 18, 36, 0.62) 0%, rgba(12, 18, 36, 0.0) 24%, rgba(12, 18, 36, 0.0) 68%, rgba(12, 18, 36, 0.74) 100%);
+      }
+      .title-panel {
+        width: 100%;
+        max-width: 460px;
+        flex: 1;
+        justify-content: space-between;
+      }
+      .pf-logo-img {
+        width: min(270px, 68vw);
+        max-height: 15dvh;
+        margin: 0 auto;
+      }
+    }
+
+    .touch-pad-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 16;
+    }
+
+    .touch-stick-zone {
+      position: fixed;
+      left: max(16px, env(safe-area-inset-left));
+      bottom: max(16px, env(safe-area-inset-bottom));
+      width: 132px;
+      height: 132px;
+      border-radius: 50%;
+      background: rgba(16, 22, 42, 0.52);
+      border: 3px solid rgba(255, 216, 59, 0.82);
+      box-shadow: 0 4px 0 #12141e;
+      pointer-events: auto;
+      touch-action: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .touch-stick-knob {
+      width: 54px;
+      height: 54px;
+      border-radius: 50%;
+      background: #ffd83b;
+      border: 3px solid #12141e;
+      box-shadow: 0 3px 0 #12141e;
+      pointer-events: none;
+      transform: translate(0px, 0px);
+    }
+
+    .touch-actions {
+      position: fixed;
+      right: max(16px, env(safe-area-inset-right));
+      bottom: max(16px, env(safe-area-inset-bottom));
+      display: grid;
+      grid-template-columns: repeat(3, 54px);
+      gap: 10px;
+      pointer-events: none;
+      align-items: end;
+    }
+
+    .touch-act-btn {
+      pointer-events: auto;
+      touch-action: none;
+      width: 54px;
+      height: 54px;
+      border-radius: 50%;
+      border: 3px solid #12141e;
+      box-shadow: 0 4px 0 #12141e;
+      font-family: 'ChakraPetch', sans-serif;
+      font-size: 11px;
+      font-weight: 700;
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      line-height: 1.05;
+      padding: 4px;
+    }
+
+    .touch-act-btn.primary {
+      width: 66px;
+      height: 66px;
+      font-size: 13px;
+      margin-left: -6px;
+    }
+
+    .touch-act-btn:active {
+      transform: translateY(2px);
+      box-shadow: 0 2px 0 #12141e;
+    }
+
+    @media (max-width: 780px) {
+      #hud-p1-card {
+        min-width: 156px !important;
+        max-width: 196px !important;
+        padding: 8px 10px !important;
+      }
+      #hud-objective {
+        display: none !important;
+      }
+      #hud-squad-bar {
+        flex-wrap: wrap;
+        justify-content: center;
+      }
+      #hud-desktop-acts {
+        display: none !important;
+      }
+    }
+
+    @media (max-height: 520px) {
+      .pf-logo-img {
+        max-height: 26dvh;
+        width: min(320px, 52vw);
+      }
+      .touch-stick-zone {
+        width: 112px;
+        height: 112px;
+      }
+      .touch-stick-knob {
+        width: 46px;
+        height: 46px;
+      }
+      .touch-actions {
+        grid-template-columns: repeat(3, 48px);
+        gap: 8px;
+      }
+      .touch-act-btn {
+        width: 48px;
+        height: 48px;
+        font-size: 10px;
+      }
+      .touch-act-btn.primary {
+        width: 58px;
+        height: 58px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+  <div id="ui-root"></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

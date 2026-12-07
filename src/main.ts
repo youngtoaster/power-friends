@@ -76,6 +76,15 @@ import { MultiplayerLink } from './multiplayer';
 import { TouchControls } from './touchControls';
 import { GameUI } from './ui';
 import { VfxManager } from './vfx';
+import {
+  animateOverhauledCitizen,
+  createOverhauledCitizen,
+  enhanceEnemyModel,
+} from './npcOverhaul';
+import {
+  AMBIENT_STROLL_ROUTES,
+  sampleAmbientCitizenRoute,
+} from './npcOverhaulLogic';
 
 // Enable BVH accelerated raycasting
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -114,25 +123,26 @@ const ComicGradeShader = {
       float b = texture2D(tDiffuse, uv - offset).b;
       vec3 col = vec3(r, g, b);
 
-      // Crisp unsharp ink clarity pass so comic outlines & textures stay razor-sharp
+      // Subtle crisp clarity pass (smooth, avoids harsh ringing on outlines)
       vec3 blur = (
         texture2D(tDiffuse, uv + vec2(uTexelSize.x, 0.0)).rgb +
         texture2D(tDiffuse, uv - vec2(uTexelSize.x, 0.0)).rgb +
         texture2D(tDiffuse, uv + vec2(0.0, uTexelSize.y)).rgb +
         texture2D(tDiffuse, uv - vec2(0.0, uTexelSize.y)).rgb
       ) * 0.25;
-      col = clamp(col + (col - blur) * 0.20, 0.0, 1.2);
+      col = clamp(col + (col - blur) * 0.14, 0.0, 1.25);
 
-      // Vibrant comic saturation + warm-sun/cool-shadow split toning + clean S-curve contrast
+      // Luminous Pixar/Spider-Verse color harmony: crisp saturation + warm-sun / deep-azure split toning
       float lum = dot(col, vec3(0.299, 0.587, 0.114));
-      col = mix(vec3(lum), col, 1.14);
-      vec3 coolShadow = vec3(0.94, 0.96, 1.05);
-      vec3 warmHigh = vec3(1.03, 1.01, 0.95);
+      col = mix(vec3(lum), col, 1.15);
+      vec3 coolShadow = vec3(0.93, 0.96, 1.06);
+      vec3 warmHigh = vec3(1.03, 1.005, 0.945);
       col *= mix(coolShadow, warmHigh, smoothstep(0.18, 0.82, lum));
-      col = clamp((col - 0.5) * 1.07 + 0.5, 0.0, 1.0);
+      // Clean filmic contrast without clipping sunlit highlights
+      col = clamp((col - 0.5) * 1.05 + 0.5, 0.0, 1.0);
 
-      // Subtle corner framing vignette (keeps HUD & center gameplay bright)
-      float vig = 1.0 - smoothstep(0.58, 0.98, dist) * 0.14;
+      // Subtle atmospheric corner vignette (keeps gameplay center bright & vivid)
+      float vig = 1.0 - smoothstep(0.60, 1.02, dist) * 0.12;
       col *= vig;
 
       gl_FragColor = vec4(col, 1.0);
@@ -237,6 +247,13 @@ class PowerFriendsGame {
   private citizens: CitizenUnit[] = [];
   private citizenMeshes = new Map<number, THREE.Group>();
   private citizenShadows = new Map<number, THREE.Mesh>();
+  private ambientCitizens: Array<{
+    routeIdx: number;
+    mesh: THREE.Group;
+    shadow: THREE.Mesh;
+    phase: number;
+    t: number;
+  }> = [];
   private projectiles: Projectile[] = [];
   private projMeshes: THREE.Mesh[] = [];
 
@@ -306,38 +323,38 @@ class PowerFriendsGame {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.02;
+    this.renderer.toneMappingExposure = 0.96;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x52bcff);
-    this.scene.fog = new THREE.Fog(0xbce8ff, 114, 290);
+    this.scene.background = new THREE.Color(0x4ebeff);
+    this.scene.fog = new THREE.Fog(0xc8ecff, 128, 325);
 
-    // Upgraded Studio IBL reflections via RoomEnvironment for gleaming mechs, Mega Zord, and Giant Monsters
+    // Studio IBL reflections via RoomEnvironment for gleaming glass towers, mechs, Mega Zord & Giant Monsters
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-    this.camera1 = new THREE.PerspectiveCamera(58, aspect, 0.2, 360);
-    this.camera2 = new THREE.PerspectiveCamera(58, aspect * 0.5, 0.2, 360);
+    this.camera1 = new THREE.PerspectiveCamera(58, aspect, 0.2, 390);
+    this.camera2 = new THREE.PerspectiveCamera(58, aspect * 0.5, 0.2, 390);
 
-    // Overhauled luminous comic-hero lighting: crisp sky fill + golden key sun + cool azure rim
+    // Balanced sunlit animated-film lighting rig: crisp sky fill + warm golden key sun + cyan rim + street bounce
     setSharedSunDirection(SUN_OFFSET);
-    const hemi = new THREE.HemisphereLight(0xa8e2ff, 0x2b3e74, 0.86);
+    const hemi = new THREE.HemisphereLight(0x98d6ff, 0x384975, 0.78);
     this.scene.add(hemi);
 
-    this.sunLight = new THREE.DirectionalLight(0xffe8ba, 2.68);
+    this.sunLight = new THREE.DirectionalLight(0xffeec6, 2.28);
     this.sunLight.position.set(SUN_OFFSET.x, SUN_OFFSET.y, SUN_OFFSET.z + 24);
     this.sunLight.target.position.set(0, 0, 24);
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.set(2048, 2048);
-    this.sunLight.shadow.bias = -0.00025;
-    this.sunLight.shadow.normalBias = 0.018;
+    this.sunLight.shadow.bias = -0.00022;
+    this.sunLight.shadow.normalBias = 0.022;
     this.sunLight.shadow.camera.near = 6;
-    this.sunLight.shadow.camera.far = 135;
-    const d = 34;
+    this.sunLight.shadow.camera.far = 145;
+    const d = 38;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -345,15 +362,15 @@ class PowerFriendsGame {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    const rimLight = new THREE.DirectionalLight(0x5ec8ff, 0.58);
-    rimLight.position.set(-42, 24, -28);
+    const rimLight = new THREE.DirectionalLight(0x52d6ff, 0.58);
+    rimLight.position.set(-44, 26, -30);
     this.scene.add(rimLight);
 
     const bounceLight = new THREE.DirectionalLight(0xffb878, 0.22);
-    bounceLight.position.set(-18, 8, 30);
+    bounceLight.position.set(-20, 9, 34);
     this.scene.add(bounceLight);
 
-    // Warm streetlamp pools around Central Plaza & Park + dynamic Action/Projectile PointLights
+    // Warm golden streetlamp pools around Central Plaza & Park + dynamic Action/Projectile PointLights
     const streetLampLightPositions: Array<[number, number, number]> = [
       [-12.2, 4.4, 29],
       [12.2, 4.4, 29],
@@ -361,7 +378,7 @@ class PowerFriendsGame {
       [12.2, 4.4, 13],
     ];
     for (const [lx, ly, lz] of streetLampLightPositions) {
-      const pl = new THREE.PointLight(0xffca64, 8, 18, 2);
+      const pl = new THREE.PointLight(0xffcf6e, 8, 19, 2);
       pl.position.set(lx, ly, lz);
       this.scene.add(pl);
     }
@@ -371,14 +388,14 @@ class PowerFriendsGame {
     this.projLight = new THREE.PointLight(0x52ebff, 0, 14, 2);
     this.scene.add(this.projLight);
 
-    // Post-processing: selective HDR bloom (> 1.02 threshold keeps ink outlines & painted armor crisp!)
+    // Post-processing: true HDR selective bloom (1.12 threshold lights emissive beacons/neons/lasers without washing sunlit stone!)
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera1));
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.28,
-      0.36,
-      1.02
+      0.26,
+      0.38,
+      1.12
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
@@ -786,14 +803,19 @@ class PowerFriendsGame {
     for (const m of this.enemyShadows.values()) this.scene.remove(m);
     for (const m of this.citizenMeshes.values()) this.scene.remove(m);
     for (const m of this.citizenShadows.values()) this.scene.remove(m);
+    for (const ac of this.ambientCitizens) {
+      this.scene.remove(ac.mesh);
+      this.scene.remove(ac.shadow);
+    }
     this.enemyMeshes.clear();
     this.enemyShadows.clear();
     this.citizenMeshes.clear();
     this.citizenShadows.clear();
+    this.ambientCitizens = [];
     this.enemies = [];
     this.citizens = [];
 
-    // 10 Citizens around town (streets, park, rooftops)
+    // 10 Overhauled Expressive Rescuable Citizens around town (streets, park, rooftops)
     const citCoords: [number, number, number][] = [
       [-6, 0.24, 6],
       [8, 0.24, -6],
@@ -816,25 +838,39 @@ class PowerFriendsGame {
         color: citColors[idx % citColors.length],
       };
       this.citizens.push(unit);
-      const mesh = this.models.citizen.clone();
+      const mesh = createOverhauledCitizen(idx, { showRescueBeacon: true });
       mesh.position.copy(unit.pos);
-      mesh.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh && o.name === 'CitizenTorso') {
-          const mat = ((o as THREE.Mesh).material as THREE.MeshToonMaterial).clone();
-          mat.color.setHex(unit.color);
-          (o as THREE.Mesh).material = mat;
-        }
-      });
       this.scene.add(mesh);
       this.citizenMeshes.set(unit.id, mesh);
 
-      const cShadow = createContactShadowMesh(0.72, 0.72);
+      const cShadow = createContactShadowMesh(0.76, 0.76);
       cShadow.position.set(x, y + 0.025, z);
       this.scene.add(cShadow);
       this.citizenShadows.set(unit.id, cShadow);
     });
 
-    // 12 Robot Rodent Grunts + 2 Mega Rat Bosses
+    // 12 Lively Ambient Strolling Townsfolk along Central Park paths, Hero Plaza & Midtown shopfronts
+    AMBIENT_STROLL_ROUTES.forEach((route, ri) => {
+      const mesh = createOverhauledCitizen(route.archetypeIdx, { showRescueBeacon: false });
+      const initT = ri * 1.7;
+      const pose = sampleAmbientCitizenRoute(ri, initT);
+      mesh.position.set(pose.x, pose.y, pose.z);
+      mesh.rotation.y = pose.yaw;
+      this.scene.add(mesh);
+
+      const aShadow = createContactShadowMesh(0.72, 0.72);
+      aShadow.position.set(pose.x, pose.y + 0.02, pose.z);
+      this.scene.add(aShadow);
+      this.ambientCitizens.push({
+        routeIdx: ri,
+        mesh,
+        shadow: aShadow,
+        phase: ri * 0.9,
+        t: initT,
+      });
+    });
+
+    // 12 Overhauled Cyber-Armor Robot Rodent Grunts + 2 Mega Rat Bosses
     const gruntCoords: [number, number, number][] = [
       [-4, 0.24, 2],
       [6, 0.24, 0],
@@ -867,17 +903,18 @@ class PowerFriendsGame {
       };
       this.enemies.push(unit);
       const mesh = this.models.ratGrunt.clone();
+      enhanceEnemyModel(mesh, 'grunt');
       mesh.position.copy(unit.pos);
       this.scene.add(mesh);
       this.enemyMeshes.set(unit.id, mesh);
 
-      const eShadow = createContactShadowMesh(0.85, 0.85);
+      const eShadow = createContactShadowMesh(0.88, 0.88);
       eShadow.position.set(x, y + 0.025, z);
       this.scene.add(eShadow);
       this.enemyShadows.set(unit.id, eShadow);
     }
 
-    // Mega Rat Bosses!
+    // Overhauled Cyber-Armor Mega Rat Bosses!
     const bossCoords: [number, number, number][] = [
       [14, 0, -56],
       [0, 0, 82],
@@ -900,6 +937,7 @@ class PowerFriendsGame {
       };
       this.enemies.push(boss);
       const mesh = this.models.ratBoss.clone();
+      enhanceEnemyModel(mesh, 'boss');
       mesh.position.copy(boss.pos);
       this.scene.add(mesh);
       this.enemyMeshes.set(boss.id, mesh);
@@ -4059,7 +4097,8 @@ class PowerFriendsGame {
       }
     }
 
-    // Citizen Rescues (keep rooftop citizens grounded if their supporting building collapses)
+    // Citizen Rescues (keep rooftop citizens grounded, turn to face approaching heroes & animate expressively!)
+    const activeHeroPos = this.giantActive ? this.giantPos : p1.pos;
     for (const c of this.citizens) {
       c.animPhase += dt;
       const m = this.citizenMeshes.get(c.id);
@@ -4071,7 +4110,11 @@ class PowerFriendsGame {
           const cs = this.citizenShadows.get(c.id);
           if (cs) cs.position.set(c.pos.x, floorY + 0.025, c.pos.z);
         }
-        animateCharacterModel(m, 'citizen', c.animPhase, 0, 0, true);
+        const hDist = Math.hypot(activeHeroPos.x - c.pos.x, activeHeroPos.z - c.pos.z);
+        if (hDist < 24) {
+          m.rotation.y = Math.atan2(activeHeroPos.x - c.pos.x, activeHeroPos.z - c.pos.z);
+        }
+        animateOverhauledCitizen(m, this.elapsedTime, c.animPhase, 'rescue', hDist);
         const reach = this.giantActive ? 7.5 : 3.2;
         if (c.pos.distanceTo(p1.pos) < reach || (p2 && c.pos.distanceTo(p2.pos) < reach)) {
           c.rescued = true;
@@ -4086,6 +4129,25 @@ class PowerFriendsGame {
           this.checkVictory();
         }
       }
+    }
+
+    // Lively Ambient Strolling Townsfolk (stroll sidewalks/park & stop to cheer when heroes pass nearby!)
+    for (const ac of this.ambientCitizens) {
+      const hDist = Math.hypot(activeHeroPos.x - ac.mesh.position.x, activeHeroPos.z - ac.mesh.position.z);
+      if (hDist >= 9.5) {
+        ac.t += dt;
+        const pose = sampleAmbientCitizenRoute(ac.routeIdx, ac.t);
+        ac.mesh.position.set(pose.x, pose.y, pose.z);
+        ac.mesh.rotation.y = pose.yaw;
+        ac.shadow.position.set(pose.x, pose.y + 0.02, pose.z);
+      } else {
+        // Pause & turn enthusiastically toward the passing Power Friend or Mega Zord!
+        ac.mesh.rotation.y = Math.atan2(
+          activeHeroPos.x - ac.mesh.position.x,
+          activeHeroPos.z - ac.mesh.position.z
+        );
+      }
+      animateOverhauledCitizen(ac.mesh, this.elapsedTime, ac.phase, 'stroll', hDist);
     }
   }
 

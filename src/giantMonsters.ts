@@ -183,9 +183,9 @@ function createWordVisorTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function addOutline(mesh: THREE.Mesh, thickness = 1.055): void {
+function addOutline(mesh: THREE.Mesh, thickness = 1.042): void {
   const outMat = new THREE.MeshBasicMaterial({
-    color: 0x10131f,
+    color: 0x161f3a,
     side: THREE.BackSide,
   });
   const outline = new THREE.Mesh(mesh.geometry, outMat);
@@ -309,8 +309,17 @@ export function createGiantMathMonster(): THREE.Group {
 
   const screenPanel = new THREE.Mesh(new THREE.BoxGeometry(3.05, 2.35, 0.32), chestMat);
   screenPanel.position.set(0, 2.5, 1.38);
-  addOutline(screenPanel, 1.04);
+  addOutline(screenPanel, 1.035);
   torso.add(screenPanel);
+
+  // Glowing Holographic Chest Energy Ring framing the Equation Core
+  const mathChestRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.75, 0.085, 10, 32),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(0x52f2ff).multiplyScalar(1.36) })
+  );
+  mathChestRing.position.set(0, 2.5, 1.56);
+  mathChestRing.name = 'ChestRing';
+  torso.add(mathChestRing);
 
   // Ruler/Protractor Dorsal Spines on Back
   for (let i = -1; i <= 1; i++) {
@@ -411,6 +420,11 @@ export function createGiantMathMonster(): THREE.Group {
     forearm.castShadow = true;
     addOutline(forearm);
     arm.add(forearm);
+
+    const cuff = new THREE.Mesh(new THREE.BoxGeometry(1.58, 0.34, 1.62), goldTrim);
+    cuff.position.set(side * 0.25, -3.22, 0.72);
+    cuff.rotation.x = -0.35;
+    arm.add(cuff);
 
     const fist = new THREE.Mesh(new THREE.BoxGeometry(1.55, 1.25, 1.55), limeGlow);
     fist.position.set(side * 0.25, -3.75, 0.95);
@@ -529,8 +543,17 @@ export function createGiantWordMonster(): THREE.Group {
 
   const storybookCore = new THREE.Mesh(new THREE.BoxGeometry(3.15, 2.45, 0.36), chestMat);
   storybookCore.position.set(0, 2.52, 1.42);
-  addOutline(storybookCore, 1.04);
+  addOutline(storybookCore, 1.035);
   torso.add(storybookCore);
+
+  // Glowing Golden Storybook Aura Frame
+  const wordChestRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.78, 0.085, 10, 32),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe04a).multiplyScalar(1.36) })
+  );
+  wordChestRing.position.set(0, 2.52, 1.62);
+  wordChestRing.name = 'ChestRing';
+  torso.add(wordChestRing);
 
   // Twin Giant Pencils crossed on back
   for (const side of [-1, 1]) {
@@ -630,6 +653,11 @@ export function createGiantWordMonster(): THREE.Group {
     addOutline(forearm);
     arm.add(forearm);
 
+    const cuff = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.34, 1.66), goldTrim);
+    cuff.position.set(side * 0.25, -3.22, 0.72);
+    cuff.rotation.x = -0.35;
+    arm.add(cuff);
+
     const fist = new THREE.Mesh(new THREE.BoxGeometry(1.58, 1.28, 1.58), goldTrim);
     fist.position.set(side * 0.25, -3.75, 0.95);
     addOutline(fist);
@@ -661,10 +689,16 @@ export function animateGiantMonster(
   const armR = root.getObjectByName('ArmR');
   const head = root.getObjectByName('Head');
   const halo = root.getObjectByName('OrbitHalo');
+  const chestRing = root.getObjectByName('ChestRing');
 
   if (halo) {
     halo.rotation.y = t * (action === 'clash_lock' ? 3.8 : 1.4);
     halo.position.y = 2.68 + Math.sin(t * 3.0) * 0.16;
+  }
+  if (chestRing) {
+    chestRing.rotation.z = t * (action === 'clash_lock' ? 4.5 : 1.5);
+    const pulse = 1.0 + Math.sin(t * 5.0) * 0.04;
+    chestRing.scale.setScalar(pulse);
   }
 
   if (action === 'clash_lock') {

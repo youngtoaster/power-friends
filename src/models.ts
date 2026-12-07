@@ -8,6 +8,15 @@ import {
   getKittyFurBumpTexture,
   getMechPanelBumpTexture,
 } from './artOverhaul';
+import {
+  animateHeroOverhaulExtras,
+  attachHeroUpgrades,
+  attachKittyUpgrades,
+  attachMechUpgrades,
+  attachMegaZordUpgrades,
+  convertHeroFormMaterial,
+} from './heroOverhaul';
+import { getHeroOutlineProfile, type HeroFormKind } from './heroOverhaulLogic';
 
 export interface LoadedModels {
   kitties: Record<CatId, THREE.Group>;
@@ -223,7 +232,7 @@ export function getComicOutlineMaterial(thickness: number): THREE.ShaderMaterial
     side: THREE.BackSide,
     uniforms: {
       uThickness: { value: thickness },
-      uColor: { value: new THREE.Color(0x0a0d18) },
+      uColor: { value: new THREE.Color(0x16223e) },
     },
     vertexShader: `
       uniform float uThickness;
@@ -231,7 +240,7 @@ export function getComicOutlineMaterial(thickness: number): THREE.ShaderMaterial
         vec3 n = length(normal) > 0.0001 ? normalize(normal) : vec3(0.0, 1.0, 0.0);
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
         float viewDist = length(mvPos.xyz);
-        float adaptive = clamp(viewDist * 0.055, 0.85, 2.15);
+        float adaptive = clamp(viewDist * 0.048, 0.78, 1.82);
         vec3 pos = position + n * (uThickness * adaptive);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
       }
@@ -550,6 +559,8 @@ interface NormalizeOptions {
   windSway?: number;
   furSoftness?: number;
   heroArmor?: boolean;
+  heroForm?: HeroFormKind;
+  heroCatId?: CatId | 'giant';
 }
 
 function normalizeModel(scene: THREE.Object3D, opts: NormalizeOptions): THREE.Group {
@@ -564,6 +575,8 @@ function normalizeModel(scene: THREE.Object3D, opts: NormalizeOptions): THREE.Gr
     windSway = 0.0,
     furSoftness = 0.0,
     heroArmor = false,
+    heroForm,
+    heroCatId,
   } = opts;
 
   const wrap = new THREE.Group();
@@ -578,7 +591,7 @@ function normalizeModel(scene: THREE.Object3D, opts: NormalizeOptions): THREE.Gr
 
   const outlineMat = getComicOutlineMaterial(outlineThickness);
   const panelEdgeMat = addPanelEdges
-    ? new THREE.LineBasicMaterial({ color: 0x0b0f1b, transparent: true, opacity: 0.78 })
+    ? new THREE.LineBasicMaterial({ color: 0x16223e, transparent: true, opacity: 0.34 })
     : null;
 
   for (const mesh of meshes) {
@@ -588,7 +601,15 @@ function normalizeModel(scene: THREE.Object3D, opts: NormalizeOptions): THREE.Gr
     const isFoliage = mesh.name.startsWith('Foliage_');
     const meshWind = isFoliage ? windSway : 0;
 
-    if (Array.isArray(mesh.material)) {
+    if (heroForm && heroCatId) {
+      if (Array.isArray(mesh.material)) {
+        mesh.material = mesh.material.map((m) =>
+          convertHeroFormMaterial(m, heroForm, mesh.name, heroCatId)
+        );
+      } else if (mesh.material) {
+        mesh.material = convertHeroFormMaterial(mesh.material, heroForm, mesh.name, heroCatId);
+      }
+    } else if (Array.isArray(mesh.material)) {
       mesh.material = mesh.material.map((m) =>
         convertToComicMaterial(m, mesh.name, rimStrength, rimColorHex, specStrength, halftoneStrength, meshWind, furSoftness, heroArmor)
       );
@@ -662,6 +683,20 @@ function normalizeModel(scene: THREE.Object3D, opts: NormalizeOptions): THREE.Gr
   if (Number.isFinite(box.min.y)) {
     scene.position.y -= box.min.y;
   }
+
+  // Attach precision sculptural hero upgrades AFTER ground alignment & outlines so they stay clean
+  if (heroForm && heroCatId) {
+    if (heroForm === 'kitty' && heroCatId !== 'giant') {
+      attachKittyUpgrades(wrap, heroCatId);
+    } else if (heroForm === 'hero' && heroCatId !== 'giant') {
+      attachHeroUpgrades(wrap, heroCatId);
+    } else if (heroForm === 'mech' && heroCatId !== 'giant') {
+      attachMechUpgrades(wrap, heroCatId);
+    } else if (heroForm === 'giant') {
+      attachMegaZordUpgrades(wrap);
+    }
+  }
+
   return wrap;
 }
 
@@ -703,44 +738,56 @@ export async function loadAllModels(onProgress?: (pct: number) => void): Promise
     carVan: new THREE.Group(),
   };
 
+  const kittyOutline = getHeroOutlineProfile('kitty');
+  const heroOutline = getHeroOutlineProfile('hero');
+  const mechOutline = getHeroOutlineProfile('mech');
+  const giantOutline = getHeroOutlineProfile('giant');
+
   for (const id of CAT_ORDER) {
     const rimHex = CAT_RIM_COLORS[id];
     tasks.push(async () => {
       const gltf = await loader.loadAsync(`assets/models/kitty_${id}.glb`);
       kitties[id] = normalizeModel(gltf.scene, {
-        outlineThickness: 0.0062,
+        outlineThickness: kittyOutline.outlineThickness,
+        addPanelEdges: kittyOutline.addPanelEdges,
         rimStrength: 0.74,
         rimColorHex: rimHex,
         specStrength: 0.16,
         halftoneStrength: 0.08,
         furSoftness: 1.0,
+        heroForm: 'kitty',
+        heroCatId: id,
       });
       tick();
     });
     tasks.push(async () => {
       const gltf = await loader.loadAsync(`assets/models/hero_${id}.glb`);
       heroes[id] = normalizeModel(gltf.scene, {
-        outlineThickness: 0.0125,
-        addPanelEdges: false,
+        outlineThickness: heroOutline.outlineThickness,
+        addPanelEdges: heroOutline.addPanelEdges,
         rimStrength: 0.62,
         rimColorHex: rimHex,
         specStrength: 0.48,
         halftoneStrength: 0.12,
         heroArmor: true,
+        heroForm: 'hero',
+        heroCatId: id,
       });
       tick();
     });
     tasks.push(async () => {
       const gltf = await loader.loadAsync(`assets/models/mech_${id}.glb`);
       mechs[id] = normalizeModel(gltf.scene, {
-        outlineThickness: 0.024,
-        addPanelEdges: true,
-        panelEdgeAngle: 30,
+        outlineThickness: mechOutline.outlineThickness,
+        addPanelEdges: mechOutline.addPanelEdges,
+        panelEdgeAngle: mechOutline.panelEdgeAngle,
         rimStrength: 0.94,
         rimColorHex: rimHex,
         specStrength: 0.82,
         halftoneStrength: 0.16,
         heroArmor: true,
+        heroForm: 'mech',
+        heroCatId: id,
       });
       tick();
     });
@@ -749,14 +796,16 @@ export async function loadAllModels(onProgress?: (pct: number) => void): Promise
   tasks.push(async () => {
     const gltf = await loader.loadAsync('assets/models/giant_defender.glb');
     giant = normalizeModel(gltf.scene, {
-      outlineThickness: 0.056,
-      addPanelEdges: true,
-      panelEdgeAngle: 30,
+      outlineThickness: giantOutline.outlineThickness,
+      addPanelEdges: giantOutline.addPanelEdges,
+      panelEdgeAngle: giantOutline.panelEdgeAngle,
       rimStrength: 0.98,
       rimColorHex: 0xffe488,
       specStrength: 0.86,
       halftoneStrength: 0.18,
       heroArmor: true,
+      heroForm: 'giant',
+      heroCatId: 'giant',
     });
     tick();
   });
@@ -1043,6 +1092,7 @@ export function animateSittingKitty(root: THREE.Object3D, t: number, phaseOffset
     const b = scarfR.userData.baseRot as THREE.Euler;
     scarfR.rotation.set(b.x + Math.sin(t * 3.8 + phaseOffset + 1.0) * 0.08, b.y, b.z - Math.cos(t * 3.1) * 0.05);
   }
+  animateHeroOverhaulExtras(root, t, 0, 0, phaseOffset);
 }
 
 const _mirrorQuatScratch = new THREE.Quaternion();
@@ -1089,6 +1139,7 @@ export function animateCharacterModel(
       }
     }
   });
+  animateHeroOverhaulExtras(root, t, moveAmt, morphSurge);
 
   if (form === 'kitty') {
     const legFL = root.getObjectByName('LegFL');

@@ -859,3 +859,318 @@ export function getKittyFurBumpTexture(): THREE.CanvasTexture {
     3
   );
 }
+
+/** Architectural facade relief bump map (stone courses, recessed window reveals, moldings). */
+export function createFacadeBumpTexture(): THREE.CanvasTexture {
+  return getOrCreateTexture(
+    'facade_bump_v3',
+    256,
+    256,
+    false,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#a8a8a8';
+      ctx.fillRect(0, 0, w, h);
+      // Subtle horizontal masonry seams
+      ctx.fillStyle = '#888888';
+      for (let y = 0; y < h; y += 16) {
+        ctx.fillRect(0, y, w, 2);
+      }
+      // Recessed window bays & raised lintels
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < 4; c++) {
+          const wx = c * 64 + 14;
+          const wy = r * 64 + 12;
+          ctx.fillStyle = '#484848';
+          ctx.fillRect(wx, wy, 36, 42);
+          ctx.fillStyle = '#dedede';
+          ctx.fillRect(wx - 4, wy - 5, 44, 6);
+          ctx.fillRect(wx - 4, wy + 42, 44, 5);
+        }
+      }
+    },
+    1,
+    1
+  );
+}
+
+/** Sunlit Neo-Art-Deco Limestone & Gold Tower Facade for premier city landmarks. */
+export function createOverhauledArtDecoFacade(): THREE.CanvasTexture {
+  return getOrCreateTexture(
+    'art_deco_facade_v3',
+    512,
+    512,
+    true,
+    (ctx, w, h) => {
+      // Warm sunlit limestone base with vertical fluted reliefs
+      const baseGrad = ctx.createLinearGradient(0, 0, 0, h);
+      baseGrad.addColorStop(0, '#f7f0de');
+      baseGrad.addColorStop(0.5, '#efe4cc');
+      baseGrad.addColorStop(1, '#e2d2b5');
+      ctx.fillStyle = baseGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Emerald & brass Art-Deco pilasters
+      for (let x = 0; x < w; x += 128) {
+        ctx.fillStyle = '#1b5e54';
+        ctx.fillRect(x, 0, 18, h);
+        ctx.fillStyle = '#f2c14e';
+        ctx.fillRect(x + 18, 0, 6, h);
+        ctx.fillStyle = '#fff9ea';
+        ctx.fillRect(x + 24, 0, 4, h);
+      }
+
+      // Stepped golden Art-Deco spandrel bands
+      for (let y = 0; y < h; y += 128) {
+        ctx.fillStyle = '#183f40';
+        ctx.fillRect(0, y, w, 16);
+        ctx.fillStyle = '#f4c74d';
+        ctx.fillRect(0, y + 4, w, 6);
+        // Subtle diamond chevron motif
+        for (let cx = 32; cx < w; cx += 64) {
+          ctx.fillStyle = '#ffe588';
+          ctx.beginPath();
+          ctx.moveTo(cx, y + 1);
+          ctx.lineTo(cx + 8, y + 8);
+          ctx.lineTo(cx, y + 15);
+          ctx.lineTo(cx - 8, y + 8);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      // Luminous tall Art-Deco windows with sunlit sky reflections & warm interior glow
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < 4; c++) {
+          const wx = c * 128 + 38;
+          const wy = r * 128 + 24;
+          const ww = 68;
+          const wh = 88;
+          const warm = hash2(r * 7 + 3, c * 11 + 5) > 0.56;
+
+          const g = ctx.createLinearGradient(wx, wy, wx + ww, wy + wh);
+          if (warm) {
+            g.addColorStop(0, '#fff4cc');
+            g.addColorStop(0.55, '#ffd478');
+            g.addColorStop(1, '#c87e3c');
+          } else {
+            g.addColorStop(0, '#b5f3ff');
+            g.addColorStop(0.45, '#52a7f2');
+            g.addColorStop(1, '#1d4580');
+          }
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.roundRect(wx, wy, ww, wh, [18, 18, 2, 2]);
+          ctx.fill();
+
+          // Diagonal specular reflection slash
+          ctx.fillStyle = 'rgba(255,255,255,0.28)';
+          ctx.beginPath();
+          ctx.moveTo(wx + 8, wy + wh - 6);
+          ctx.lineTo(wx + ww - 8, wy + 12);
+          ctx.lineTo(wx + ww - 2, wy + 24);
+          ctx.lineTo(wx + 18, wy + wh - 2);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.strokeStyle = '#d4a238';
+          ctx.lineWidth = 4;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(wx + ww / 2, wy + 4);
+          ctx.lineTo(wx + ww / 2, wy + wh);
+          ctx.moveTo(wx + 4, wy + wh * 0.52);
+          ctx.lineTo(wx + ww - 4, wy + wh * 0.52);
+          ctx.stroke();
+        }
+      }
+    },
+    1,
+    1
+  );
+}
+
+interface StorefrontThemeDef {
+  key: string;
+  wallTop: string;
+  wallBot: string;
+  trim: string;
+  accent: string;
+  door: string;
+  label: string;
+  windowGlowA: string;
+  windowGlowB: string;
+}
+
+const STOREFRONT_THEMES: StorefrontThemeDef[] = [
+  {
+    key: 'cat_cafe',
+    wallTop: '#f5efe2',
+    wallBot: '#e3d5bc',
+    trim: '#1e6b65',
+    accent: '#2ec4b6',
+    door: '#175452',
+    label: 'CAT CAFE',
+    windowGlowA: '#fff3c4',
+    windowGlowB: '#ffc266',
+  },
+  {
+    key: 'hero_comics',
+    wallTop: '#eef3ff',
+    wallBot: '#d6e1f7',
+    trim: '#1c3e8a',
+    accent: '#ff495c',
+    door: '#d62839',
+    label: 'HERO COMICS',
+    windowGlowA: '#d4f6ff',
+    windowGlowB: '#66c9ff',
+  },
+  {
+    key: 'paw_bakery',
+    wallTop: '#fff4e3',
+    wallBot: '#f3d9b5',
+    trim: '#9a4326',
+    accent: '#f4a236',
+    door: '#7c341d',
+    label: 'PAW BAKERY',
+    windowGlowA: '#fff1b8',
+    windowGlowB: '#ffae42',
+  },
+  {
+    key: 'meow_arcade',
+    wallTop: '#242b4a',
+    wallBot: '#181e36',
+    trim: '#7c3aed',
+    accent: '#38e8ff',
+    door: '#e11d74',
+    label: 'MEOW ARCADE',
+    windowGlowA: '#7bf2ff',
+    windowGlowB: '#c084fc',
+  },
+  {
+    key: 'bloom_books',
+    wallTop: '#ecf5ec',
+    wallBot: '#d2e5d4',
+    trim: '#2c5e42',
+    accent: '#f472b6',
+    door: '#3b7a57',
+    label: 'BLOOM BOOKS',
+    windowGlowA: '#fef0c7',
+    windowGlowB: '#a7f3d0',
+  },
+];
+
+/**
+ * 5 Distinct Illustrated Street-Level Storefront Themes so every city block feels
+ * handcrafted and alive (Cat Cafe, Hero Comics, Paw Bakery, Meow Arcade, Bloom Books).
+ */
+export function createOverhauledStorefrontTheme(themeIndex: number): THREE.CanvasTexture {
+  const def = STOREFRONT_THEMES[((themeIndex % STOREFRONT_THEMES.length) + STOREFRONT_THEMES.length) % STOREFRONT_THEMES.length];
+  return getOrCreateTexture(
+    `storefront_theme_v3_${def.key}`,
+    512,
+    512,
+    true,
+    (ctx, w, h) => {
+      // Base facade gradient
+      const bg = ctx.createLinearGradient(0, 0, 0, h);
+      bg.addColorStop(0, def.wallTop);
+      bg.addColorStop(1, def.wallBot);
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+
+      // Decorative wainscot lower kickplate
+      ctx.fillStyle = def.trim;
+      ctx.fillRect(0, h - 84, w, 84);
+      ctx.fillStyle = 'rgba(255,255,255,0.16)';
+      ctx.fillRect(0, h - 84, w, 6);
+
+      // Fascia signboard banner
+      ctx.fillStyle = def.trim;
+      ctx.fillRect(0, 0, w, 108);
+      ctx.fillStyle = def.accent;
+      ctx.fillRect(14, 14, w - 28, 76);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(20, 20, w - 40, 64);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 42px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(def.label, w / 2, 54);
+
+      // Warm glowing shop display window (left wide bay)
+      const winX = 28;
+      const winY = 136;
+      const winW = 286;
+      const winH = 266;
+      const wg = ctx.createLinearGradient(winX, winY, winX, winY + winH);
+      wg.addColorStop(0, def.windowGlowA);
+      wg.addColorStop(1, def.windowGlowB);
+      ctx.fillStyle = wg;
+      ctx.beginPath();
+      ctx.roundRect(winX, winY, winW, winH, 12);
+      ctx.fill();
+
+      // Interior display shelves / cozy silhouettes inside shop window
+      ctx.fillStyle = 'rgba(26, 34, 58, 0.22)';
+      ctx.fillRect(winX + 18, winY + 115, winW - 36, 10);
+      ctx.fillRect(winX + 18, winY + 195, winW - 36, 10);
+      // Warm hanging pendant lamps inside window
+      for (const lx of [winX + 76, winX + 148, winX + 220]) {
+        ctx.strokeStyle = 'rgba(24,32,54,0.45)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(lx, winY);
+        ctx.lineTo(lx, winY + 46);
+        ctx.stroke();
+        ctx.fillStyle = '#fffbe0';
+        ctx.beginPath();
+        ctx.arc(lx, winY + 54, 14, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Diagonal glass shine
+      ctx.fillStyle = 'rgba(255,255,255,0.32)';
+      ctx.beginPath();
+      ctx.moveTo(winX + 26, winY + winH - 12);
+      ctx.lineTo(winX + 135, winY + 12);
+      ctx.lineTo(winX + 175, winY + 12);
+      ctx.lineTo(winX + 66, winY + winH - 12);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = def.trim;
+      ctx.lineWidth = 10;
+      ctx.strokeRect(winX, winY, winW, winH);
+
+      // Inviting Entrance Door (right bay)
+      const doorX = 342;
+      const doorY = 148;
+      const doorW = 140;
+      const doorH = 340;
+      ctx.fillStyle = def.door;
+      ctx.beginPath();
+      ctx.roundRect(doorX, doorY, doorW, doorH, [16, 16, 0, 0]);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 5;
+      ctx.stroke();
+
+      // Door glass pane
+      ctx.fillStyle = def.windowGlowA;
+      ctx.beginPath();
+      ctx.roundRect(doorX + 22, doorY + 24, doorW - 44, 152, 8);
+      ctx.fill();
+
+      // Brass door handle
+      ctx.fillStyle = '#ffd84d';
+      ctx.beginPath();
+      ctx.arc(doorX + 26, doorY + 216, 9, 0, Math.PI * 2);
+      ctx.fill();
+    },
+    1,
+    1
+  );
+}
+

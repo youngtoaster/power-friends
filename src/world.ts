@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { BuildingBox, DestructibleProp, PropKind } from './types';
 import { applyComicRimShader, createContactShadowMesh, getComicGradientMap, LoadedModels } from './models';
 import {
+  createFacadeBumpTexture,
+  createOverhauledArtDecoFacade,
   createOverhauledBrickFacade,
   createOverhauledClassicFacade,
   createOverhauledGlassFacade,
@@ -12,6 +14,7 @@ import {
   createOverhauledRooftopTexture,
   createOverhauledSkylineTexture,
   createOverhauledStorefrontFacade,
+  createOverhauledStorefrontTheme,
   createRoadBumpTexture,
 } from './artOverhaul';
 
@@ -72,11 +75,11 @@ function loadTiledTexture(
   return tex;
 }
 
-function addInkEdges(mesh: THREE.Mesh, thresholdAngle = 30): void {
+function addInkEdges(mesh: THREE.Mesh, thresholdAngle = 38, opacity = 0.34): void {
   const edges = new THREE.EdgesGeometry(mesh.geometry, thresholdAngle);
   const line = new THREE.LineSegments(
     edges,
-    new THREE.LineBasicMaterial({ color: 0x0b0f1d, transparent: true, opacity: 0.88 })
+    new THREE.LineBasicMaterial({ color: 0x16223e, transparent: true, opacity })
   );
   mesh.add(line);
 }
@@ -742,15 +745,15 @@ function createDappledShadowTexture(): THREE.CanvasTexture {
  * glowing sun disc + concentric halo rings, and animated cel clouds matching scene fog.
  */
 function createComicSkyDome(): { mesh: THREE.Mesh; uniforms: { uTime: { value: number } } } {
-  const skyGeo = new THREE.SphereGeometry(320, 44, 28);
+  const skyGeo = new THREE.SphereGeometry(355, 48, 32);
   const uTime = { value: 0 };
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
-      topColor: { value: new THREE.Color(0x0f3ec4) },
-      midColor: { value: new THREE.Color(0x3ec2ff) },
-      horizonColor: { value: new THREE.Color(0xc2ecff) },
+      topColor: { value: new THREE.Color(0x0c4ad4) },
+      midColor: { value: new THREE.Color(0x46c8ff) },
+      horizonColor: { value: new THREE.Color(0xd2f1ff) },
       sunDir: { value: WORLD_SUN_DIR.clone() },
       uTime,
     },
@@ -791,53 +794,153 @@ function createComicSkyDome(): { mesh: THREE.Mesh; uniforms: { uTime: { value: n
         vec3 dir = normalize(vWorldPos);
         float h = clamp(dir.y, 0.0, 1.0);
 
-        // Rich Comic Sky Gradient matching horizon fog (0xaedcff)
-        vec3 col = mix(horizonColor, midColor, smoothstep(0.0, 0.24, h));
-        col = mix(col, topColor, smoothstep(0.24, 0.78, h));
+        // Luminous animated-film sky gradient seamlessly matching horizon fog
+        vec3 col = mix(horizonColor, midColor, smoothstep(0.0, 0.25, h));
+        col = mix(col, topColor, smoothstep(0.24, 0.80, h));
 
-        // Subtle warm golden-hour horizon band toward the sun azimuth
-        float sunAzGlow = pow(max(dot(normalize(vec3(dir.x, 0.0, dir.z)), normalize(vec3(sunDir.x, 0.0, sunDir.z))), 0.0), 3.0);
-        col += vec3(0.20, 0.14, 0.05) * sunAzGlow * (1.0 - smoothstep(0.0, 0.28, h));
+        // Warm golden-peach afternoon glow toward sun azimuth
+        float sunAzGlow = pow(max(dot(normalize(vec3(dir.x, 0.0, dir.z)), normalize(vec3(sunDir.x, 0.0, sunDir.z))), 0.0), 2.5);
+        col += vec3(0.24, 0.16, 0.06) * sunAzGlow * (1.0 - smoothstep(0.0, 0.34, h));
 
-        // Subtle Spider-Verse Ben-Day halftone pattern in upper sky
-        vec2 skyUv = vec2(atan(dir.z, dir.x) * 48.0, h * 96.0);
+        // Ultra-subtle Spider-Verse halftone whisper only near high zenith
+        vec2 skyUv = vec2(atan(dir.z, dir.x) * 44.0, h * 88.0);
         vec2 hCell = fract(skyUv) - 0.5;
         float hDot = 1.0 - smoothstep(0.16, 0.24, length(hCell));
-        float hFade = smoothstep(0.32, 0.72, h);
-        col = mix(col, col * 0.90, hDot * hFade * 0.34);
+        float hFade = smoothstep(0.46, 0.84, h);
+        col = mix(col, col * 0.94, hDot * hFade * 0.22);
 
-        // Glowing Comic Sun Disc + Stylized Concentric Halo Rings
+        // Radiant Sun Disc + Soft Golden Halo + Subtle Diagonal Sunbeams
         float sunAmt = max(dot(dir, sunDir), 0.0);
-        float sunDisc = smoothstep(0.9950, 0.9968, sunAmt);
-        float ring1 = smoothstep(0.986, 0.988, sunAmt) * (1.0 - smoothstep(0.990, 0.992, sunAmt));
-        float sunHalo = smoothstep(0.955, 0.993, sunAmt) * 0.42;
-        col += vec3(1.0, 0.86, 0.50) * sunHalo;
-        col += vec3(1.0, 0.94, 0.72) * ring1 * 0.34;
-        col = mix(col, vec3(1.0, 0.98, 0.86) * 1.15, sunDisc);
+        float sunDisc = smoothstep(0.9952, 0.9970, sunAmt);
+        float sunHalo = pow(sunAmt, 24.0) * 0.52 + smoothstep(0.96, 0.995, sunAmt) * 0.32;
+        float rayAngle = atan(dir.y - sunDir.y, dir.x - sunDir.x);
+        float sunRays = (sin(rayAngle * 10.0 + uTime * 0.15) * 0.5 + 0.5) * pow(sunAmt, 14.0) * 0.12;
+        col += vec3(1.0, 0.89, 0.58) * (sunHalo + sunRays);
+        col = mix(col, vec3(1.0, 0.99, 0.90) * 1.18, sunDisc);
 
-        // Animated horizon cloud banks with cel-shaded sunlit tops & cool periwinkle undersides
-        float az = atan(dir.z, dir.x) + uTime * 0.008;
+        // Soft sunlit painterly distant cumulus cloud deck along horizon
+        float az = atan(dir.z, dir.x) + uTime * 0.006;
         float cWave =
-          valueNoise(vec2(az * 3.8, 1.3)) * 0.55 +
-          valueNoise(vec2(az * 8.2 + 4.1, 2.7)) * 0.30 +
-          valueNoise(vec2(az * 16.0, 5.1)) * 0.15;
-        float cloudTop = 0.065 + cWave * 0.14;
-        float cloudBot = 0.018;
-        float cloudMask = smoothstep(cloudBot, cloudBot + 0.014, h) * (1.0 - smoothstep(cloudTop - 0.01, cloudTop + 0.008, h));
-        float cloudShade = smoothstep(0.03, cloudTop, h);
-        vec3 cloudCol = mix(vec3(0.76, 0.89, 1.0), vec3(1.0, 0.99, 0.96), smoothstep(0.24, 0.54, cloudShade));
-        col = mix(col, cloudCol, cloudMask * 0.88);
+          valueNoise(vec2(az * 3.6, 1.3)) * 0.52 +
+          valueNoise(vec2(az * 7.8 + 4.1, 2.7)) * 0.32 +
+          valueNoise(vec2(az * 15.0, 5.1)) * 0.16;
+        float cloudTop = 0.07 + cWave * 0.145;
+        float cloudBot = 0.015;
+        float cloudMask = smoothstep(cloudBot, cloudBot + 0.022, h) * (1.0 - smoothstep(cloudTop - 0.02, cloudTop + 0.012, h));
+        float cloudShade = smoothstep(0.025, cloudTop, h);
+        vec3 cloudCol = mix(vec3(0.80, 0.91, 1.0), vec3(1.0, 0.99, 0.95), smoothstep(0.18, 0.62, cloudShade));
+        cloudCol += vec3(0.14, 0.10, 0.04) * sunAzGlow * cloudShade;
+        col = mix(col, cloudCol, cloudMask * 0.86);
 
-        // Upper mid-sky drifting cloud wisps (cel-stepped)
-        float uNoise = valueNoise(vec2((az - uTime * 0.004) * 4.5 + 9.2, h * 18.0));
-        float uMask = smoothstep(0.61, 0.64, uNoise) * smoothstep(0.18, 0.28, h) * (1.0 - smoothstep(0.46, 0.58, h));
-        col = mix(col, vec3(0.99, 0.99, 1.0), uMask * 0.84);
+        // High wispy sunlit cirrus bands
+        float uNoise = valueNoise(vec2((az - uTime * 0.004) * 4.2 + 9.2, h * 15.0));
+        float uMask = smoothstep(0.58, 0.68, uNoise) * smoothstep(0.18, 0.30, h) * (1.0 - smoothstep(0.48, 0.62, h));
+        col = mix(col, vec3(1.0, 0.99, 0.97), uMask * 0.68);
 
         gl_FragColor = vec4(col, 1.0);
       }
     `,
   });
   return { mesh: new THREE.Mesh(skyGeo, skyMat), uniforms: { uTime } };
+}
+
+/**
+ * Luminous Backlit Stylized Cumulus Cloud Material (warm cream tops, airy sky-blue underside,
+ * golden silver-lining rim toward the sun — zero dark grey polyhedron shading!).
+ */
+function createStylizedCloudMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: { value: WORLD_SUN_DIR.clone() },
+      uTopColor: { value: new THREE.Color(0xfffef8) },
+      uShadeColor: { value: new THREE.Color(0xc2e2ff) },
+      uRimColor: { value: new THREE.Color(0xffe9b5) },
+    },
+    vertexShader: `
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+      void main() {
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uSunDir;
+      uniform vec3 uTopColor;
+      uniform vec3 uShadeColor;
+      uniform vec3 uRimColor;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+      void main() {
+        vec3 n = normalize(vWorldNormal);
+        vec3 v = normalize(cameraPosition - vWorldPos);
+        float ndotl = dot(n, normalize(uSunDir)) * 0.5 + 0.5;
+        float upMix = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+        float lit = smoothstep(0.24, 0.78, ndotl * 0.62 + upMix * 0.48);
+        vec3 col = mix(uShadeColor, uTopColor, lit);
+        float rim = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 2.2);
+        col += uRimColor * rim * 0.24;
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+}
+
+/**
+ * Shimmering Animated GLSL Ocean Bay Water surrounding the island metropolis.
+ */
+function createOceanBayMaterial(): { mat: THREE.ShaderMaterial; uTime: { value: number } } {
+  const uTime = { value: 0 };
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime,
+      uSunDir: { value: WORLD_SUN_DIR.clone() },
+      uDeep: { value: new THREE.Color(0x1680d4) },
+      uMid: { value: new THREE.Color(0x28b6f6) },
+      uHorizon: { value: new THREE.Color(0xc8ecff) },
+    },
+    vertexShader: `
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uSunDir;
+      uniform vec3 uDeep;
+      uniform vec3 uMid;
+      uniform vec3 uHorizon;
+      varying vec3 vWorldPos;
+      void main() {
+        vec2 p = vWorldPos.xz;
+        float waveA = sin(p.x * 0.14 + uTime * 1.4 + sin(p.y * 0.09) * 1.4);
+        float waveB = cos(p.y * 0.18 - uTime * 1.15 + cos(p.x * 0.07) * 1.2);
+        float w = smoothstep(-0.3, 0.65, waveA * 0.55 + waveB * 0.45);
+        vec3 col = mix(uDeep, uMid, w);
+
+        // Stylized foam ribbon near harbor seawall (±140m)
+        float edgeDist = max(abs(p.x), abs(p.y)) - 140.0;
+        float shoreFoam = (1.0 - smoothstep(0.0, 6.5, edgeDist)) * (0.55 + 0.45 * sin(edgeDist * 1.6 - uTime * 3.0));
+        col = mix(col, vec3(0.92, 0.99, 1.0), clamp(shoreFoam * 0.72, 0.0, 1.0));
+
+        // Sunlit dancing wave glints
+        float glint = smoothstep(0.86, 0.98, sin(p.x * 0.55 + uTime * 2.2) * cos(p.y * 0.52 - uTime * 1.9));
+        col += vec3(1.0, 0.96, 0.80) * glint * 0.35;
+
+        // Atmospheric distance fade into horizon sky
+        float dist = length(p);
+        float fogMix = smoothstep(148.0, 325.0, dist);
+        col = mix(col, uHorizon, fogMix);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+  return { mat, uTime };
 }
 
 /**
@@ -950,42 +1053,43 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
   const blinkingBeacons: Array<{ mat: THREE.MeshBasicMaterial; phase: number }> = [];
   const animatedWaterJets: THREE.Object3D[] = [];
 
-  // 0. Stylized Comic-Book Sky Dome & Drifting Sculpted Cel-Shaded Clouds
+  // 0. Luminous Sky Dome & Soft Backlit Cumulus Clouds (zero dark grey polyhedron shading!)
   const sky = createComicSkyDome();
   group.add(sky.mesh);
 
-  const cloudMat = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap: grad });
-  applyComicRimShader(cloudMat, 0xfff8dc, 0.30, { specStrength: 0.0 });
+  const cloudMat = createStylizedCloudMaterial();
   const cloudGeoCache = [
-    new THREE.DodecahedronGeometry(7.2, 1),
-    new THREE.DodecahedronGeometry(5.2, 1),
-    new THREE.DodecahedronGeometry(5.5, 1),
-    new THREE.DodecahedronGeometry(4.8, 1),
+    new THREE.IcosahedronGeometry(7.2, 2),
+    new THREE.IcosahedronGeometry(5.4, 2),
+    new THREE.IcosahedronGeometry(5.8, 2),
+    new THREE.IcosahedronGeometry(4.8, 2),
+    new THREE.IcosahedronGeometry(4.0, 2),
   ];
   const cloudCoords: Array<[number, number, number, number]> = [
-    [-82, 46, -98, 1.35],
-    [0, 50, -118, 1.8],
-    [84, 44, -88, 1.25],
-    [-108, 45, 18, 1.45],
-    [108, 48, 26, 1.35],
-    [-55, 54, 102, 1.5],
-    [56, 47, 108, 1.3],
-    [-42, 42, -55, 1.1],
-    [45, 43, -52, 1.15],
+    [-86, 52, -102, 1.45],
+    [4, 56, -124, 1.9],
+    [88, 50, -92, 1.35],
+    [-112, 52, 20, 1.5],
+    [114, 54, 28, 1.4],
+    [-58, 58, 108, 1.55],
+    [60, 52, 112, 1.35],
+    [-46, 48, -60, 1.15],
+    [48, 49, -56, 1.2],
   ];
   cloudCoords.forEach(([cx, cy, cz, cs], ci) => {
     const cg = new THREE.Group();
     cg.position.set(cx, cy, cz);
     const puffs: Array<[number, number, number, number]> = [
       [0, 0, 0, 0],
-      [-5.8, -1.0, 0.8, 1],
-      [6.2, -0.9, -0.8, 2],
-      [1.2, 2.3, 0.4, 3],
+      [-5.6, -1.0, 0.8, 1],
+      [6.0, -0.8, -0.7, 2],
+      [1.2, 2.6, 0.3, 3],
+      [-2.8, 1.6, -1.0, 4],
     ];
     for (const [px, py, pz, gIdx] of puffs) {
       const puff = new THREE.Mesh(cloudGeoCache[gIdx], cloudMat);
       puff.position.set(px * cs, py * cs, pz * cs);
-      puff.scale.set(cs, cs * 0.68, cs);
+      puff.scale.set(cs * 1.12, cs * 0.62, cs * 0.95);
       cg.add(puff);
     }
     group.add(cg);
@@ -997,21 +1101,19 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
     });
   });
 
-  // 1. Overhauled High-Craft City Asphalt Ground (procedural aggregate + bump detail + specular variation)
+  // 1. Overhauled High-Craft City Asphalt Ground (stylized PBR asphalt catching sunlit road sheen)
   const roadTex = createOverhauledRoadTexture();
   roadTex.anisotropy = maxAnisotropy;
   const roadBump = createRoadBumpTexture();
-  const groundMat = applyComicSurfaceShader(
-    new THREE.MeshToonMaterial({
-      map: roadTex,
-      bumpMap: roadBump,
-      bumpScale: 0.04,
-      color: 0xffffff,
-      gradientMap: grad,
-    }),
-    'road'
-  );
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(340, 340), groundMat);
+  const groundMat = new THREE.MeshStandardMaterial({
+    map: roadTex,
+    bumpMap: roadBump,
+    bumpScale: 0.045,
+    color: 0xeef3fa,
+    roughness: 0.78,
+    metalness: 0.08,
+  });
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(282, 282), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   group.add(ground);
@@ -1021,7 +1123,7 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
   grassTex.anisotropy = maxAnisotropy;
   const parkMat = new THREE.MeshToonMaterial({
     map: grassTex,
-    color: 0xf4fff2,
+    color: 0xdff6dd,
     gradientMap: grad,
   });
   const park = new THREE.Mesh(new THREE.BoxGeometry(52, 0.25, 52), parkMat);
@@ -1369,21 +1471,31 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
     return mat;
   };
 
-  // Sculpted Comic Park Trees + Extra Multi-Layered Foliage Clusters & Dappled Ground Shadows
+  // Multi-Tone Stylized Park & Boulevard Trees (Emerald Oaks, Spring Cherry Blossoms, Golden Ginkgos!)
   const dappledMat = new THREE.MeshBasicMaterial({
     map: createDappledShadowTexture(),
     transparent: true,
     depthWrite: false,
   });
-  const extraLeafMat = new THREE.MeshToonMaterial({ color: 0x35d45c, gradientMap: grad });
-  applyComicRimShader(extraLeafMat, 0xdcff9e, 0.36, { specStrength: 0.06, windSway: 0.075 });
-  const extraLeafGeo = new THREE.DodecahedronGeometry(0.95, 1);
+  const treeFoliagePalettes = [
+    { leaf: 0x34cf5e, rim: 0xdcff9e }, // Lush Sunlit Emerald
+    { leaf: 0xff8bb8, rim: 0xffe4f0 }, // Spring Cherry Blossom Pink
+    { leaf: 0x2bbf7d, rim: 0xb8ffe2 }, // Coastal Mint Cypress
+    { leaf: 0xf7b93b, rim: 0xfff2b2 }, // Warm Golden Ginkgo
+  ];
+  const extraLeafMats = treeFoliagePalettes.map((p) => {
+    const m = new THREE.MeshToonMaterial({ color: p.leaf, gradientMap: grad });
+    applyComicRimShader(m, p.rim, 0.42, { specStrength: 0.08, windSway: 0.075 });
+    return m;
+  });
+  const extraLeafGeo = new THREE.IcosahedronGeometry(1.06, 2);
 
   const treeCoords: Array<[number, number, number, number]> = [
-    [-20, -34, 0, 1.05], [20, -34, 1, 1.0], [-20, 4, 1, 1.0], [20, 4, 0, 1.08],
-    [-22, -16, 0, 0.95], [22, -16, 1, 1.02], [-12, -38, 1, 0.92], [12, -38, 0, 0.96],
-    [-12, 6, 0, 0.90], [12, 6, 1, 0.92],
-    [-31, 4, 0, 0.95], [31, 4, 1, 0.95],
+    [-20, -34, 0, 1.08], [20, -34, 1, 1.05], [-20, 4, 1, 1.04], [20, 4, 0, 1.10],
+    [-22, -16, 0, 0.98], [22, -16, 1, 1.04], [-12, -38, 1, 0.96], [12, -38, 0, 1.0],
+    [-12, 6, 0, 0.95], [12, 6, 1, 0.96],
+    [-31, 4, 0, 0.98], [31, 4, 1, 0.98],
+    [-22, 34, 1, 0.92], [22, 34, 0, 0.92],
   ];
   treeCoords.forEach(([tx, tz, kind, sc], ti) => {
     const t = (kind === 0 ? models.props.treeA : models.props.treeB).clone();
@@ -1392,24 +1504,116 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
     t.rotation.y = ti * 1.1;
     t.scale.setScalar(sc);
 
-    for (let p = 0; p < 2; p++) {
-      const ang = p * Math.PI + ti * 0.7;
-      const puff = new THREE.Mesh(extraLeafGeo, extraLeafMat);
-      puff.position.set(Math.cos(ang) * 1.15, 3.6 + p * 0.65, Math.sin(ang) * 1.15);
-      puff.scale.set(1.05, 0.85, 1.05);
+    const palIdx = ti % treeFoliagePalettes.length;
+    const pal = treeFoliagePalettes[palIdx];
+    // Retint canopy meshes smoothly so cherry blossoms & golden ginkgos bloom across the park!
+    t.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh && !o.userData.isOutline) {
+        const mesh = o as THREE.Mesh;
+        const m = mesh.material as THREE.MeshToonMaterial;
+        if (m && m.color && m.color.g > m.color.r * 1.08 && palIdx !== 0) {
+          const cloned = m.clone();
+          cloned.color.setHex(pal.leaf);
+          mesh.material = cloned;
+        }
+      }
+    });
+
+    for (let p = 0; p < 3; p++) {
+      const ang = (p / 3) * Math.PI * 2 + ti * 0.7;
+      const puff = new THREE.Mesh(extraLeafGeo, extraLeafMats[palIdx]);
+      puff.position.set(Math.cos(ang) * 1.05, 3.45 + (p % 2) * 0.72, Math.sin(ang) * 1.05);
+      puff.scale.set(1.08, 0.84, 1.08);
       puff.castShadow = true;
       t.add(puff);
     }
     group.add(t);
 
-    const dShadow = new THREE.Mesh(new THREE.PlaneGeometry(5.6 * sc, 5.6 * sc), dappledMat);
+    const dShadow = new THREE.Mesh(new THREE.PlaneGeometry(5.8 * sc, 5.8 * sc), dappledMat);
     dShadow.rotation.x = -Math.PI / 2;
     dShadow.position.set(tx, baseY + 0.02, tz);
     group.add(dShadow);
-    registerProp('tree', new THREE.Vector3(tx, baseY, tz), 0.95 * sc, 5.2 * sc, 70, 0x35b84c, t, dShadow);
+    registerProp('tree', new THREE.Vector3(tx, baseY, tz), 0.95 * sc, 5.2 * sc, 70, pal.leaf, t, dShadow);
   });
 
-  // Drifting Park Particles: Tumbling Stylized Leaves & Floating Sunlit Sparkles
+  // Ornate Sunlit Park Entrance Archways & Glowing Warm Lantern Garlands (4 park gateways)
+  const archStoneMat = new THREE.MeshStandardMaterial({ color: 0xd9c6a3, roughness: 0.72, metalness: 0.06 });
+  const archBaseMat = new THREE.MeshStandardMaterial({ color: 0x31445c, roughness: 0.56, metalness: 0.25 });
+  const archBrassMat = new THREE.MeshStandardMaterial({ color: 0xe8b038, roughness: 0.30, metalness: 0.68 });
+  const archEmeraldMat = new THREE.MeshStandardMaterial({ color: 0x1f6b5c, roughness: 0.45, metalness: 0.22 });
+  const archLanternMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe082).multiplyScalar(1.38) });
+  const parkGates: Array<[number, number, number]> = [
+    [0, 9.6, 0],
+    [0, -41.6, 0],
+    [-25.6, -16, Math.PI / 2],
+    [25.6, -16, Math.PI / 2],
+  ];
+  for (const [gx, gz, rotY] of parkGates) {
+    const gate = new THREE.Group();
+    gate.position.set(gx, 0.24, gz);
+    gate.rotation.y = rotY;
+    for (const side of [-3.3, 3.3]) {
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.78, 0.96), archBaseMat);
+      plinth.position.set(side, 0.39, 0);
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.68, 3.7, 0.68), archStoneMat);
+      pillar.position.set(side, 2.55, 0);
+      pillar.castShadow = true;
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.32, 0.94), archBrassMat);
+      cap.position.set(side, 4.5, 0);
+      gate.add(plinth, pillar, cap);
+    }
+    const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.44, 0.54), archEmeraldMat);
+    crossBeam.position.set(0, 4.75, 0);
+    crossBeam.castShadow = true;
+    const crownRibbon = new THREE.Mesh(new THREE.BoxGeometry(7.9, 0.18, 0.64), archBrassMat);
+    crownRibbon.position.set(0, 5.04, 0);
+    gate.add(crossBeam, crownRibbon);
+    // Warm glowing lanterns hanging under the archway
+    for (const lx of [-2.0, 0, 2.0]) {
+      const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), archLanternMat);
+      lantern.position.set(lx, 4.28, 0);
+      gate.add(lantern);
+    }
+    group.add(gate);
+  }
+
+  // Cozy Plaza & Boulevard Cafe Patio Tables & Striped Parasol Umbrellas
+  const cafeWoodMat = new THREE.MeshStandardMaterial({ color: 0x8b5a3c, roughness: 0.55 });
+  const cafeCreamMat = new THREE.MeshStandardMaterial({ color: 0xfcf6e8, roughness: 0.45 });
+  const parasolPalette = [0xff4d6d, 0x2ec4b6, 0xf59e0b, 0x3b82f6];
+  const plazaPatioSpots: Array<[number, number]> = [
+    [-31.6, 36], [31.6, 36],
+    [-31.6, -34], [31.6, -34],
+    [-9.5, 29.5], [9.5, 29.5],
+  ];
+  plazaPatioSpots.forEach(([cx, cz], ci) => {
+    const patio = new THREE.Group();
+    const baseY = Math.abs(cx) <= 13 && Math.abs(cz - 22) <= 11 ? 0.28 : 0.22;
+    patio.position.set(cx, baseY, cz);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.5, 8), cafeWoodMat);
+    pole.position.y = 1.25;
+    const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.72, 0.1, 14), cafeCreamMat);
+    tableTop.position.y = 0.85;
+    tableTop.castShadow = true;
+    const umbrellaMat = new THREE.MeshStandardMaterial({
+      color: parasolPalette[ci % parasolPalette.length],
+      roughness: 0.48,
+      metalness: 0.05,
+    });
+    const canopy = new THREE.Mesh(new THREE.ConeGeometry(1.55, 0.62, 10), umbrellaMat);
+    canopy.position.y = 2.48;
+    canopy.castShadow = true;
+    patio.add(pole, tableTop, canopy);
+    for (const side of [-0.92, 0.92]) {
+      const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.26, 0.46, 10), cafeWoodMat);
+      seat.position.set(0, 0.23, side);
+      patio.add(seat);
+    }
+    group.add(patio);
+    registerProp('bench', new THREE.Vector3(cx, baseY, cz), 1.3, 2.6, 35, parasolPalette[ci % parasolPalette.length], patio);
+  });
+
+  // Drifting Park Particles: Tumbling Stylized Emerald Leaves + Pink Cherry Blossom Petals & Sunlit Sparkles
   const leafShape = new THREE.Shape();
   leafShape.moveTo(0, 0.14);
   leafShape.quadraticCurveTo(0.11, 0.03, 0, -0.14);
@@ -1419,9 +1623,9 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
     color: 0xffffff,
     side: THREE.DoubleSide,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.92,
   });
-  const parkLeafCount = 84;
+  const parkLeafCount = 96;
   const parkLeafData: Array<{
     cx: number;
     cz: number;
@@ -1444,7 +1648,15 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
       speed: 0.45 + rand() * 0.55,
       phase: rand() * Math.PI * 2,
     });
-    leafColor.setHSL(0.24 + rand() * 0.12, 0.82, 0.56 + rand() * 0.16);
+    if (i % 3 === 0) {
+      // Soft pink cherry blossom petal!
+      leafColor.setHSL(0.94 + rand() * 0.04, 0.85, 0.78 + rand() * 0.10);
+    } else if (i % 5 === 0) {
+      // Warm golden ginkgo leaf!
+      leafColor.setHSL(0.12 + rand() * 0.03, 0.92, 0.64 + rand() * 0.12);
+    } else {
+      leafColor.setHSL(0.28 + rand() * 0.10, 0.82, 0.56 + rand() * 0.16);
+    }
     parkLeafInst.setColorAt(i, leafColor);
   }
   if (parkLeafInst.instanceColor) parkLeafInst.instanceColor.needsUpdate = true;
@@ -1922,23 +2134,32 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
     });
   });
 
-  // 3. Overhauled High-Craft Comic-Book City Architecture (procedural crisp facades, balconies, neon signs, rooftop details)
+  // 3. Overhauled High-Craft Stylized PBR-Cel City Architecture (5 unique storefront themes + Art-Deco + gleaming glass)
   const brickTex = createOverhauledBrickFacade();
   const glassTex = createOverhauledGlassFacade();
-  const storefrontTex = createOverhauledStorefrontFacade();
+  const artDecoTex = createOverhauledArtDecoFacade();
   const classicTex = createOverhauledClassicFacade();
   const roofTex = createOverhauledRooftopTexture();
-  for (const t of [brickTex, glassTex, storefrontTex, classicTex, roofTex]) {
+  const facadeBump = createFacadeBumpTexture();
+  const storefrontThemeTexes = [0, 1, 2, 3, 4].map((ti) => {
+    const tex = createOverhauledStorefrontTheme(ti);
+    tex.anisotropy = maxAnisotropy;
+    return tex;
+  });
+  // Keep legacy export referenced cleanly if needed
+  void createOverhauledStorefrontFacade;
+  for (const t of [brickTex, glassTex, artDecoTex, classicTex, roofTex, facadeBump]) {
     t.anisotropy = maxAnisotropy;
   }
 
-  const roofMat = new THREE.MeshToonMaterial({ map: roofTex, gradientMap: grad });
-  const trimMat = new THREE.MeshToonMaterial({ color: 0x1e2538, gradientMap: grad });
-  const stoneTrimMat = new THREE.MeshToonMaterial({ color: 0xede6d8, gradientMap: grad });
-  const acMat = new THREE.MeshToonMaterial({ color: 0xc2ccd8, gradientMap: grad });
-  const waterTankMat = new THREE.MeshToonMaterial({ color: 0xb67242, gradientMap: grad });
-  const mansardMat = new THREE.MeshToonMaterial({ color: 0x3b4866, gradientMap: grad });
-  const skylightMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x8be8ff).multiplyScalar(1.18) });
+  const roofMat = new THREE.MeshStandardMaterial({ map: roofTex, roughness: 0.72, metalness: 0.1 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x24314c, roughness: 0.42, metalness: 0.35 });
+  const stoneTrimMat = new THREE.MeshStandardMaterial({ color: 0xf4ecdc, roughness: 0.58, metalness: 0.08 });
+  const brassTrimMat = new THREE.MeshStandardMaterial({ color: 0xf4c245, roughness: 0.26, metalness: 0.74 });
+  const acMat = new THREE.MeshStandardMaterial({ color: 0xc8d2df, roughness: 0.5, metalness: 0.25 });
+  const waterTankMat = new THREE.MeshStandardMaterial({ color: 0xb87444, roughness: 0.76, metalness: 0.05 });
+  const mansardMat = new THREE.MeshStandardMaterial({ color: 0x385272, roughness: 0.46, metalness: 0.28 });
+  const skylightMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x8be8ff).multiplyScalar(1.22) });
 
   const billboardMats = [
     new THREE.MeshBasicMaterial({ map: createBillboardTexture('PAW MART', '#1868e0', '#ffd83b') }),
@@ -1954,8 +2175,8 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
     new THREE.MeshBasicMaterial({ map: createNeonSignTexture('STAR PAWS', '#52ff8b', '#ffd83b') }),
     new THREE.MeshBasicMaterial({ map: createNeonSignTexture('HERO GYM', '#ffd83b', '#ff5268') }),
   ];
-  const neonCrownMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x42e8ff).multiplyScalar(1.32) });
-  const pastelTints = [0xffc8a2, 0xb8e4ff, 0xfff0aa, 0xc2f5c8, 0xebd0ff, 0xffc0d4];
+  const neonCrownMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x42e8ff).multiplyScalar(1.36) });
+  const pastelTints = [0xffd8bc, 0xc8ebff, 0xfff3be, 0xcff7d6, 0xf0dcff, 0xffd0e0];
 
   const layout: Array<[number, number, number, number, number]> = [
     // Left Midtown Block
@@ -2067,16 +2288,28 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
       coolPanes: [coolPaneCount, 0],
     };
 
-    const styleKind = bh >= 19 ? 'glass' : idx % 3 === 0 ? 'brick' : 'classic';
-    const hasSetback = bh >= 15 && idx % 2 === 1;
+    const isHeroHq = bx === 0 && bz === -64;
+    const styleKind = isHeroHq
+      ? 'artdeco'
+      : bh >= 19
+        ? (idx % 2 === 0 ? 'glass' : 'artdeco')
+        : idx % 3 === 0
+          ? 'brick'
+          : 'classic';
+    const hasSetback = bh >= 15 && (idx % 2 === 1 || isHeroHq);
     const podiumH = Math.min(4.6, bh * 0.42);
     const upperH = bh - podiumH;
 
-    // 3A. Storefront Ground Podium
-    const sfTex = storefrontTex.clone();
+    // 3A. Distinct Illustrated Storefront Ground Podium (5 themed shops + crisp PBR depth)
+    const sfBaseTex = storefrontThemeTexes[idx % storefrontThemeTexes.length];
+    const sfTex = sfBaseTex.clone();
     sfTex.needsUpdate = true;
     sfTex.repeat.set(Math.max(1, Math.round(bw / 8)), 1);
-    const sfMat = new THREE.MeshToonMaterial({ map: sfTex, gradientMap: grad });
+    const sfMat = new THREE.MeshStandardMaterial({
+      map: sfTex,
+      roughness: 0.52,
+      metalness: 0.12,
+    });
 
     const podium = new THREE.Mesh(new THREE.BoxGeometry(bw, podiumH, bd), [
       sfMat, sfMat, roofMat, sfMat, sfMat, sfMat,
@@ -2084,16 +2317,19 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
     podium.position.set(bx, podiumH / 2, bz);
     podium.castShadow = true;
     podium.receiveShadow = true;
-    addInkEdges(podium, 35);
+    addInkEdges(podium, 38, 0.28);
     group.add(podium);
 
     // Architectural corner pilasters
     for (const px of [-bw * 0.5, bw * 0.5]) {
       for (const pz of [-bd * 0.5, bd * 0.5]) {
-        const pilaster = new THREE.Mesh(new THREE.BoxGeometry(0.72, podiumH + 0.4, 0.72), stoneTrimMat);
+        const pilaster = new THREE.Mesh(
+          new THREE.BoxGeometry(0.72, podiumH + 0.4, 0.72),
+          styleKind === 'artdeco' ? brassTrimMat : stoneTrimMat
+        );
         pilaster.position.set(bx + px, (podiumH + 0.4) / 2, bz + pz);
         pilaster.castShadow = true;
-        addInkEdges(pilaster, 35);
+        addInkEdges(pilaster, 40, 0.25);
         group.add(pilaster);
       }
     }
@@ -2115,7 +2351,7 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
       canopy.rotation.y = rotY;
       canopy.rotation.x = 0.34;
       canopy.castShadow = true;
-      addInkEdges(canopy, 35);
+      addInkEdges(canopy, 40, 0.26);
       group.add(canopy);
 
       if (fIdx === 0 || fIdx === (bx < 0 ? 2 : 3)) {
@@ -2130,30 +2366,68 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
           bz + (fIdx === 0 ? sOff : 0)
         );
         sign.rotation.y = rotY;
-        addInkEdges(sign, 35);
+        addInkEdges(sign, 40, 0.28);
         group.add(sign);
       }
     });
 
-    // 3B. Upper Tower Body (stepped setback or full profile)
+    // 3B. Upper Tower Body (gleaming stylized PBR glass, Art-Deco limestone/brass, warm brick, sunlit classic)
     const upperW = hasSetback ? bw * 0.84 : bw - 0.15;
     const upperD = hasSetback ? bd * 0.84 : bd - 0.15;
-    let upperMat: THREE.MeshToonMaterial;
+    const repX = Math.max(1, Math.round(upperW / 6));
+    const repY = Math.max(1, Math.round(upperH / 6));
+    const fb = facadeBump.clone();
+    fb.needsUpdate = true;
+    fb.repeat.set(repX, repY);
+
+    let upperMat: THREE.Material;
     if (styleKind === 'glass') {
       const gt = glassTex.clone();
       gt.needsUpdate = true;
-      gt.repeat.set(Math.max(1, Math.round(upperW / 6)), Math.max(1, Math.round(upperH / 6)));
-      upperMat = new THREE.MeshToonMaterial({ map: gt, gradientMap: grad });
+      gt.repeat.set(repX, repY);
+      upperMat = new THREE.MeshPhysicalMaterial({
+        map: gt,
+        bumpMap: fb,
+        bumpScale: 0.04,
+        roughness: 0.16,
+        metalness: 0.38,
+        clearcoat: 0.72,
+        clearcoatRoughness: 0.12,
+      });
+    } else if (styleKind === 'artdeco') {
+      const adt = artDecoTex.clone();
+      adt.needsUpdate = true;
+      adt.repeat.set(repX, repY);
+      upperMat = new THREE.MeshStandardMaterial({
+        map: adt,
+        bumpMap: fb,
+        bumpScale: 0.06,
+        roughness: 0.36,
+        metalness: 0.22,
+      });
     } else if (styleKind === 'brick') {
       const bt = brickTex.clone();
       bt.needsUpdate = true;
-      bt.repeat.set(Math.max(1, Math.round(upperW / 6)), Math.max(1, Math.round(upperH / 6)));
-      upperMat = new THREE.MeshToonMaterial({ map: bt, gradientMap: grad });
+      bt.repeat.set(repX, repY);
+      upperMat = new THREE.MeshStandardMaterial({
+        map: bt,
+        bumpMap: fb,
+        bumpScale: 0.08,
+        roughness: 0.76,
+        metalness: 0.05,
+      });
     } else {
       const ct = classicTex.clone();
       ct.needsUpdate = true;
-      ct.repeat.set(Math.max(1, Math.round(upperW / 6)), Math.max(1, Math.round(upperH / 6)));
-      upperMat = new THREE.MeshToonMaterial({ map: ct, color: col, gradientMap: grad });
+      ct.repeat.set(repX, repY);
+      upperMat = new THREE.MeshStandardMaterial({
+        map: ct,
+        bumpMap: fb,
+        bumpScale: 0.05,
+        color: col,
+        roughness: 0.56,
+        metalness: 0.10,
+      });
     }
 
     const upper = new THREE.Mesh(new THREE.BoxGeometry(upperW, upperH, upperD), [
@@ -2162,13 +2436,16 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
     upper.position.set(bx, podiumH + upperH / 2, bz);
     upper.castShadow = true;
     upper.receiveShadow = true;
-    addInkEdges(upper, 35);
+    addInkEdges(upper, 40, 0.26);
     group.add(upper);
 
     if (hasSetback) {
-      const podiumCap = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.45, 0.38, bd + 0.45), stoneTrimMat);
+      const podiumCap = new THREE.Mesh(
+        new THREE.BoxGeometry(bw + 0.45, 0.38, bd + 0.45),
+        styleKind === 'artdeco' ? brassTrimMat : stoneTrimMat
+      );
       podiumCap.position.set(bx, podiumH + 0.15, bz);
-      addInkEdges(podiumCap, 35);
+      addInkEdges(podiumCap, 40, 0.25);
       group.add(podiumCap);
     }
 
@@ -2660,17 +2937,109 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
     rings.push({ pos: rpos.clone(), collected: false, mesh });
   }
 
-  // Perimeter City Barrier Walls
-  const borderMat = new THREE.MeshToonMaterial({ color: 0x2c3856, gradientMap: grad });
-  const wallN = new THREE.Mesh(new THREE.BoxGeometry(290, 5.5, 4), borderMat);
-  wallN.position.set(0, 2.75, -bounds - 2);
-  const wallS = wallN.clone();
-  wallS.position.set(0, 2.75, bounds + 2);
-  const wallE = new THREE.Mesh(new THREE.BoxGeometry(4, 5.5, 290), borderMat);
-  wallE.position.set(bounds + 2, 2.75, 0);
-  const wallW = wallE.clone();
-  wallW.position.set(-bounds - 2, 2.75, 0);
-  group.add(wallN, wallS, wallE, wallW);
+  // 5. Power Friends HQ Landmark Spire (crowning North Central Tower (0, -64, h=24) — heroic skyline focal anchor!)
+  const hqBeaconGroup = new THREE.Group();
+  hqBeaconGroup.position.set(0, 29.8, -64);
+  const hqAtrium = new THREE.Mesh(
+    new THREE.CylinderGeometry(4.2, 5.2, 4.4, 8),
+    new THREE.MeshPhysicalMaterial({
+      color: 0x38d9ff,
+      roughness: 0.14,
+      metalness: 0.25,
+      clearcoat: 0.85,
+      transparent: true,
+      opacity: 0.84,
+    })
+  );
+  hqAtrium.position.set(0, 26.2, -64);
+  const hqGoldRing = new THREE.Mesh(new THREE.TorusGeometry(4.9, 0.34, 10, 24), brassTrimMat);
+  hqGoldRing.rotation.x = Math.PI / 2;
+  hqGoldRing.position.set(0, 28.4, -64);
+  const hqSpire = new THREE.Mesh(new THREE.ConeGeometry(1.1, 8.5, 8), brassTrimMat);
+  hqSpire.position.set(0, 32.8, -64);
+  // Giant Glowing Rotating Golden Cat-Star Hero Emblem
+  const emblemRing = new THREE.Mesh(
+    new THREE.TorusGeometry(2.6, 0.32, 10, 24),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffdc45).multiplyScalar(1.32) })
+  );
+  const emblemStar = new THREE.Mesh(
+    new THREE.OctahedronGeometry(1.55, 0),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(0x52f2ff).multiplyScalar(1.38) })
+  );
+  const earGeo = new THREE.ConeGeometry(0.62, 1.35, 4);
+  const earL = new THREE.Mesh(earGeo, brassTrimMat);
+  earL.position.set(-1.55, 2.25, 0);
+  earL.rotation.z = 0.32;
+  const earR = new THREE.Mesh(earGeo, brassTrimMat);
+  earR.position.set(1.55, 2.25, 0);
+  earR.rotation.z = -0.32;
+  hqBeaconGroup.add(emblemRing, emblemStar, earL, earR);
+  group.add(hqAtrium, hqGoldRing, hqSpire, hqBeaconGroup);
+
+  // 6. Animated Elevated Metro Sky-Monorail gliding gracefully around the outer avenues (y = 26.5)
+  const monorailRailMat = new THREE.MeshStandardMaterial({ color: 0xe6edf7, roughness: 0.34, metalness: 0.45 });
+  const monorailGlowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x4beeff).multiplyScalar(1.35) });
+  const monoRadius = 112;
+  const monoY = 26.5;
+  const monoTrack = new THREE.Mesh(new THREE.TorusGeometry(monoRadius, 0.55, 8, 72), monorailRailMat);
+  monoTrack.rotation.x = Math.PI / 2;
+  monoTrack.position.y = monoY;
+  const monoGlowTrack = new THREE.Mesh(new THREE.TorusGeometry(monoRadius, 0.22, 6, 72), monorailGlowMat);
+  monoGlowTrack.rotation.x = Math.PI / 2;
+  monoGlowTrack.position.y = monoY + 0.52;
+  group.add(monoTrack, monoGlowTrack);
+
+  // Sleek 3-car animated Sky-Monorail train
+  const skyMonorailCars: THREE.Group[] = [];
+  const trainBodyMat = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    roughness: 0.22,
+    metalness: 0.25,
+    clearcoat: 0.85,
+  });
+  const trainStripeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff4769).multiplyScalar(1.25) });
+  const trainWinMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x7af2ff).multiplyScalar(1.3) });
+  for (let c = 0; c < 3; c++) {
+    const car = new THREE.Group();
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.2, 8.2), trainBodyMat);
+    hull.position.y = 1.6;
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.52, 0.36, 8.3), trainStripeMat);
+    stripe.position.y = 1.0;
+    const win = new THREE.Mesh(new THREE.BoxGeometry(2.48, 0.72, 6.8), trainWinMat);
+    win.position.y = 1.95;
+    car.add(hull, stripe, win);
+    group.add(car);
+    skyMonorailCars.push(car);
+  }
+
+  // 7. Scenic Waterfront Harbor Seawall Promenade & Shimmering Animated Ocean Bay (replaces plain grey border wall!)
+  const seawallStoneMat = new THREE.MeshStandardMaterial({ color: 0xefe5d4, roughness: 0.65, metalness: 0.06 });
+  const seawallCapMat = new THREE.MeshStandardMaterial({ color: 0xf7efe0, roughness: 0.5, metalness: 0.1 });
+  const seawallRailMat = new THREE.MeshStandardMaterial({ color: 0x26446b, roughness: 0.38, metalness: 0.55 });
+  const makeSeawallSide = (w: number, d: number, px: number, pz: number) => {
+    const g = new THREE.Group();
+    const base = new THREE.Mesh(new THREE.BoxGeometry(w, 2.2, d), seawallStoneMat);
+    base.position.set(px, 0.9, pz);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 0.32, d + 0.4), seawallCapMat);
+    cap.position.set(px, 2.1, pz);
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(w, 0.2, d * 0.25), seawallRailMat);
+    rail.position.set(px, 2.95, pz);
+    g.add(base, cap, rail);
+    return g;
+  };
+  group.add(
+    makeSeawallSide(286, 3.2, 0, -bounds - 1.6),
+    makeSeawallSide(286, 3.2, 0, bounds + 1.6),
+    makeSeawallSide(3.2, 286, bounds + 1.6, 0),
+    makeSeawallSide(3.2, 286, -bounds - 1.6, 0)
+  );
+
+  // Shimmering animated ocean bay water surrounding the island metropolis out to the skyline!
+  const oceanBay = createOceanBayMaterial();
+  const oceanPlane = new THREE.Mesh(new THREE.PlaneGeometry(760, 760), oceanBay.mat);
+  oceanPlane.rotation.x = -Math.PI / 2;
+  oceanPlane.position.y = -0.35;
+  group.add(oceanPlane);
 
   function getFloorHeightAt(x: number, z: number, currentY: number): number {
     let maxH = 0;
@@ -3061,6 +3430,17 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
       c.obj.position.x = c.basePos.x + Math.sin(elapsed * 0.08 * c.speed + c.phase) * 9.0;
       c.obj.position.y = c.basePos.y + Math.sin(elapsed * 0.45 + c.phase) * 0.6;
     }
+
+    // Animate Ocean Bay waves, Power Friends HQ Cat-Star Beacon & Elevated Sky-Monorail!
+    oceanBay.uTime.value = elapsed;
+    hqBeaconGroup.rotation.y = elapsed * 0.85;
+    hqBeaconGroup.position.y = 29.8 + Math.sin(elapsed * 2.2) * 0.32;
+    const monoBaseAngle = elapsed * 0.14;
+    skyMonorailCars.forEach((car, ci) => {
+      const a = monoBaseAngle - ci * 0.082;
+      car.position.set(Math.cos(a) * monoRadius, monoY + 0.15, Math.sin(a) * monoRadius);
+      car.rotation.y = -a;
+    });
 
     for (const fan of spinningFans) {
       fan.rotation.y += dt * 7.5;

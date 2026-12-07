@@ -1389,6 +1389,135 @@ export class VfxManager {
     this.pillars.push({ mesh, life: 0.16, maxLife: 0.16, spinSpeed: 0 });
   }
 
+  /**
+   * Colossal multi-layered comic supernova when a Giant Math or Word Monster is destroyed
+   * after winning the 10-HP Final Strength Lock!
+   */
+  public spawnMonsterDestructionNova(
+    origin: THREE.Vector3,
+    accentColor: number,
+    secondaryColor = 0xffd83b
+  ): void {
+    const corePos = origin.clone().add(new THREE.Vector3(0, 4.6, 0));
+
+    // 1. Towering sky-beam light pillar + spinning energy helix
+    const pillarCore = new THREE.Mesh(
+      this.pillarGeo,
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0xffffff).multiplyScalar(1.8),
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    pillarCore.position.copy(origin);
+    pillarCore.scale.set(3.2, 4.4, 3.2);
+    this.scene.add(pillarCore);
+    this.pillars.push({ mesh: pillarCore, life: 0.72, maxLife: 0.72, spinSpeed: 3.5 });
+
+    const pillarOuter = new THREE.Mesh(
+      this.helixGeo,
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(accentColor).multiplyScalar(1.6),
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      })
+    );
+    pillarOuter.position.copy(origin);
+    pillarOuter.scale.set(4.2, 3.8, 4.2);
+    this.scene.add(pillarOuter);
+    this.pillars.push({ mesh: pillarOuter, life: 0.85, maxLife: 0.85, spinSpeed: -9.5 });
+
+    // 2. Massive multi-color expanding shockwave torus & ground blast rings
+    const ringColors = [0xffffff, secondaryColor, accentColor, 0xff5a22, 0x0b0f1d];
+    ringColors.forEach((col, i) => {
+      const mat = new THREE.MeshBasicMaterial({
+        color: col === 0x0b0f1d ? col : new THREE.Color(col).multiplyScalar(1.55),
+        transparent: true,
+        opacity: col === 0x0b0f1d ? 0.88 : 0.92,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const ring = new THREE.Mesh(i < 3 ? this.torusGeo : this.ringGeo, mat);
+      ring.position.copy(origin);
+      ring.position.y += i < 3 ? 1.8 + i * 2.4 : 0.25 + i * 0.08;
+      this.scene.add(ring);
+      this.rings.push({
+        mesh: ring,
+        life: 0.62 + i * 0.1,
+        maxLife: 0.62 + i * 0.1,
+        startScale: 1.5 + i * 0.4,
+        endScale: 15.5 + i * 2.4,
+        riseSpeed: i < 3 ? 2.6 : 0.25,
+        spinSpeed: i % 2 === 0 ? 6.5 : -6.5,
+      });
+    });
+
+    // 3. Giant comic starburst explosions + bouncing monster armor & symbol debris
+    this.spawnImpactBurst(corePos, secondaryColor, 34, 3.3);
+    this.spawnImpactBurst(corePos.clone().add(new THREE.Vector3(0, 2.2, 0)), accentColor, 26, 2.8);
+    this.spawnPhysicsDebris(corePos, accentColor, 22, 1.85, 3.2);
+    this.spawnPhysicsDebris(corePos, secondaryColor, 14, 1.45, 2.6);
+    this.spawnPhysicsDebris(corePos, 0x1e2436, 12, 1.55, 2.4);
+
+    // 4. Billowing fire & comic smoke mushroom plume + crackling outer lightning
+    for (let s = 0; s < 4; s++) {
+      const ang = (s / 4) * Math.PI * 2;
+      const smokePt = corePos.clone().add(new THREE.Vector3(Math.cos(ang) * 2.8, (s - 1) * 1.1, Math.sin(ang) * 2.8));
+      this.spawnSmokePlume(smokePt, 4, 2.5, true);
+      const boltEnd = corePos.clone().add(new THREE.Vector3(Math.cos(ang) * 10.5, 4.5 + s, Math.sin(ang) * 10.5));
+      this.spawnLightningArc(corePos, boltEnd, s % 2 === 0 ? accentColor : secondaryColor, 0.26);
+    }
+  }
+
+  /**
+   * Fiery explosive overload detonation when losing the 10-HP Timed Event blasts
+   * the Mega Zord apart into the 5 individual single zords!
+   */
+  public spawnZordBreakExplosion(origin: THREE.Vector3): void {
+    const corePos = origin.clone().add(new THREE.Vector3(0, 5.4, 0));
+
+    // Fiery orange/red + electric cyan overload rings
+    const blastColors = [0xffffff, 0xff5a1f, 0xffd83b, 0x52ebff, 0x0b0f1d];
+    blastColors.forEach((col, i) => {
+      const mat = new THREE.MeshBasicMaterial({
+        color: col === 0x0b0f1d ? col : new THREE.Color(col).multiplyScalar(1.5),
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const ring = new THREE.Mesh(i < 3 ? this.torusGeo : this.ringGeo, mat);
+      ring.position.copy(origin);
+      ring.position.y += i < 3 ? 2.2 + i * 2.1 : 0.22;
+      this.scene.add(ring);
+      this.rings.push({
+        mesh: ring,
+        life: 0.56 + i * 0.08,
+        maxLife: 0.56 + i * 0.08,
+        startScale: 1.6 + i * 0.3,
+        endScale: 13.5 + i * 1.9,
+        riseSpeed: i < 3 ? 2.1 : 0.2,
+        spinSpeed: i % 2 === 0 ? 7.0 : -7.0,
+      });
+    });
+
+    // Fiery comic starburst + sparks + armor fragments + smoke plumes
+    this.spawnImpactBurst(corePos, 0xff4b26, 30, 3.0);
+    this.spawnImpactBurst(corePos.clone().add(new THREE.Vector3(0, -1.2, 0)), 0xffd83b, 22, 2.4);
+    this.spawnPhysicsDebris(corePos, 0xff6b22, 14, 1.35, 2.2);
+    this.spawnPhysicsDebris(corePos, 0x3b445e, 10, 1.15, 2.0);
+    for (let k = 0; k < 5; k++) {
+      const ang = (k / 5) * Math.PI * 2;
+      const p = corePos.clone().add(new THREE.Vector3(Math.cos(ang) * 2.5, (k % 2) * 1.4, Math.sin(ang) * 2.5));
+      this.spawnSmokePlume(p, 3, 2.1, true);
+      const boltEnd = corePos.clone().add(new THREE.Vector3(Math.cos(ang) * 9.5, 2.5, Math.sin(ang) * 9.5));
+      this.spawnLightningArc(corePos, boltEnd, k % 2 === 0 ? 0xff7b29 : 0x52ebff, 0.24);
+    }
+  }
+
   public update(dt: number): void {
     for (let i = this.shards.length - 1; i >= 0; i--) {
       const s = this.shards[i];

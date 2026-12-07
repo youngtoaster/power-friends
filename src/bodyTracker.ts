@@ -33,27 +33,30 @@ export interface BodyTrackerUiState {
 
 const MEDIAPIPE_WASM_URL =
   'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm';
-const POSE_MODEL_URL =
+const POSE_MODEL_FULL_URL =
+  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
+const POSE_MODEL_LITE_URL =
   'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 
-const SKELETON_EDGES: Array<[number, number]> = [
-  [LM.LEFT_SHOULDER, LM.RIGHT_SHOULDER],
-  [LM.LEFT_SHOULDER, LM.LEFT_ELBOW],
-  [LM.LEFT_ELBOW, LM.LEFT_WRIST],
-  [LM.RIGHT_SHOULDER, LM.RIGHT_ELBOW],
-  [LM.RIGHT_ELBOW, LM.RIGHT_WRIST],
-  [LM.LEFT_SHOULDER, LM.LEFT_HIP],
-  [LM.RIGHT_SHOULDER, LM.RIGHT_HIP],
-  [LM.LEFT_HIP, LM.RIGHT_HIP],
-  [LM.LEFT_HIP, LM.LEFT_KNEE],
-  [LM.LEFT_KNEE, LM.LEFT_ANKLE],
-  [LM.RIGHT_HIP, LM.RIGHT_KNEE],
-  [LM.RIGHT_KNEE, LM.RIGHT_ANKLE],
+const SKELETON_EDGES: Array<[number, number, 'left_arm' | 'right_arm' | 'left_leg' | 'right_leg' | 'torso']> = [
+  [LM.LEFT_SHOULDER, LM.RIGHT_SHOULDER, 'torso'],
+  [LM.LEFT_SHOULDER, LM.LEFT_ELBOW, 'left_arm'],
+  [LM.LEFT_ELBOW, LM.LEFT_WRIST, 'left_arm'],
+  [LM.RIGHT_SHOULDER, LM.RIGHT_ELBOW, 'right_arm'],
+  [LM.RIGHT_ELBOW, LM.RIGHT_WRIST, 'right_arm'],
+  [LM.LEFT_SHOULDER, LM.LEFT_HIP, 'torso'],
+  [LM.RIGHT_SHOULDER, LM.RIGHT_HIP, 'torso'],
+  [LM.LEFT_HIP, LM.RIGHT_HIP, 'torso'],
+  [LM.LEFT_HIP, LM.LEFT_KNEE, 'left_leg'],
+  [LM.LEFT_KNEE, LM.LEFT_ANKLE, 'left_leg'],
+  [LM.RIGHT_HIP, LM.RIGHT_KNEE, 'right_leg'],
+  [LM.RIGHT_KNEE, LM.RIGHT_ANKLE, 'right_leg'],
 ];
 
 type PoseLandmarkerInstance = {
   detectForVideo(video: HTMLVideoElement, timestampMs: number): {
     landmarks?: PoseLandmark[][];
+    worldLandmarks?: PoseLandmark[][];
   };
   close?: () => void;
 };
@@ -132,35 +135,32 @@ export class BodyCameraTracker {
     this.landmarkerPromise = (async () => {
       const vision = await import('@mediapipe/tasks-vision');
       const fileset = await vision.FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL);
-      try {
-        const lm = await vision.PoseLandmarker.createFromOptions(fileset, {
-          baseOptions: {
-            modelAssetPath: POSE_MODEL_URL,
-            delegate: 'GPU',
-          },
-          runningMode: 'VIDEO',
-          numPoses: 1,
-          minPoseDetectionConfidence: 0.45,
-          minPosePresenceConfidence: 0.45,
-          minTrackingConfidence: 0.45,
-        });
-        this.landmarker = lm as unknown as PoseLandmarkerInstance;
-        return this.landmarker;
-      } catch {
-        const lm = await vision.PoseLandmarker.createFromOptions(fileset, {
-          baseOptions: {
-            modelAssetPath: POSE_MODEL_URL,
-            delegate: 'CPU',
-          },
-          runningMode: 'VIDEO',
-          numPoses: 1,
-          minPoseDetectionConfidence: 0.45,
-          minPosePresenceConfidence: 0.45,
-          minTrackingConfidence: 0.45,
-        });
-        this.landmarker = lm as unknown as PoseLandmarkerInstance;
-        return this.landmarker;
+      const attempts: Array<{ url: string; delegate: 'GPU' | 'CPU' }> = [
+        { url: POSE_MODEL_FULL_URL, delegate: 'GPU' },
+        { url: POSE_MODEL_LITE_URL, delegate: 'GPU' },
+        { url: POSE_MODEL_LITE_URL, delegate: 'CPU' },
+      ];
+      let lastErr: unknown = null;
+      for (const attempt of attempts) {
+        try {
+          const lm = await vision.PoseLandmarker.createFromOptions(fileset, {
+            baseOptions: {
+              modelAssetPath: attempt.url,
+              delegate: attempt.delegate,
+            },
+            runningMode: 'VIDEO',
+            numPoses: 1,
+            minPoseDetectionConfidence: 0.45,
+            minPosePresenceConfidence: 0.45,
+            minTrackingConfidence: 0.45,
+          });
+          this.landmarker = lm as unknown as PoseLandmarkerInstance;
+          return this.landmarker;
+        } catch (err) {
+          lastErr = err;
+        }
       }
+      throw lastErr ?? new Error('Unable to initialize PoseLandmarker');
     })();
 
     try {
@@ -315,7 +315,7 @@ export class BodyCameraTracker {
       this.landmarker &&
       this.videoEl &&
       this.videoEl.readyState >= 2 &&
-      nowMs - this.lastDetectMs >= 30 &&
+      nowMs - this.lastDetectMs >= 28 &&
       this.videoEl.currentTime !== this.lastVideoTime
     ) {
       const detectDt = this.lastDetectMs > 0 ? Math.min(0.12, (nowMs - this.lastDetectMs) / 1000) : Math.max(dt, 1 / 30);
@@ -324,8 +324,10 @@ export class BodyCameraTracker {
       try {
         const result = this.landmarker.detectForVideo(this.videoEl, nowMs);
         const pose = result.landmarks && result.landmarks.length > 0 ? result.landmarks[0] : null;
+        const worldPose =
+          result.worldLandmarks && result.worldLandmarks.length > 0 ? result.worldLandmarks[0] : null;
         this.lastLandmarks = pose;
-        cmd = processBodyPoseFrame(this.processor, pose, detectDt);
+        cmd = processBodyPoseFrame(this.processor, pose, detectDt, worldPose);
         this.latestCommand = cmd;
       } catch {
         // Keep previous smooth state on transient video frame error
@@ -418,19 +420,29 @@ export class BodyCameraTracker {
     const px = (lm: PoseLandmark) => (1 - lm.x) * w; // mirrored selfie X
     const py = (lm: PoseLandmark) => lm.y * h;
 
-    // Draw glowing neon skeleton bones
+    // Draw glowing limb-matched neon skeleton bones (Green Left Arm, Pink Right Arm, Yellow Left Leg, Blue Right Leg)
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineWidth = 3.5;
-    ctx.strokeStyle = boneColor;
-    ctx.shadowColor = boneColor;
     ctx.shadowBlur = 8;
 
-    for (const [aIdx, bIdx] of SKELETON_EDGES) {
+    const partColor = (part: 'left_arm' | 'right_arm' | 'left_leg' | 'right_leg' | 'torso'): string => {
+      if (g === 'laser' || g === 'shield') return boneColor;
+      if (part === 'left_arm') return '#38ff88';
+      if (part === 'right_arm') return '#ff64b4';
+      if (part === 'left_leg') return '#ffd83b';
+      if (part === 'right_leg') return '#38b6ff';
+      return boneColor;
+    };
+
+    for (const [aIdx, bIdx, part] of SKELETON_EDGES) {
       const a = landmarks[aIdx];
       const b = landmarks[bIdx];
       if (!a || !b) continue;
       if ((a.visibility ?? 1) < 0.3 || (b.visibility ?? 1) < 0.3) continue;
+      const col = partColor(part);
+      ctx.strokeStyle = col;
+      ctx.shadowColor = col;
       ctx.beginPath();
       ctx.moveTo(px(a), py(a));
       ctx.lineTo(px(b), py(b));
@@ -440,12 +452,14 @@ export class BodyCameraTracker {
     // Draw head halo around nose
     const nose = landmarks[LM.NOSE];
     if (nose && (nose.visibility ?? 1) > 0.3) {
+      ctx.strokeStyle = boneColor;
+      ctx.shadowColor = boneColor;
       ctx.beginPath();
       ctx.arc(px(nose), py(nose), 11, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    // Draw crisp joint nodes (extra large glowing fists on wrists!)
+    // Draw crisp joint nodes (color-matched fists on wrists!)
     const keyJoints = [
       LM.LEFT_SHOULDER,
       LM.RIGHT_SHOULDER,
@@ -461,10 +475,11 @@ export class BodyCameraTracker {
     for (const idx of keyJoints) {
       const pt = landmarks[idx];
       if (!pt || (pt.visibility ?? 1) < 0.3) continue;
-      const isWrist = idx === LM.LEFT_WRIST || idx === LM.RIGHT_WRIST;
+      const isLeftWrist = idx === LM.LEFT_WRIST;
+      const isRightWrist = idx === LM.RIGHT_WRIST;
       ctx.beginPath();
-      ctx.arc(px(pt), py(pt), isWrist ? 5.5 : 3.5, 0, Math.PI * 2);
-      ctx.fillStyle = isWrist ? '#ffd83b' : '#ffffff';
+      ctx.arc(px(pt), py(pt), isLeftWrist || isRightWrist ? 5.5 : 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = isLeftWrist ? '#38ff88' : isRightWrist ? '#ff64b4' : '#ffffff';
       ctx.fill();
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = '#0e1220';

@@ -3,17 +3,21 @@ import assert from 'node:assert/strict';
 import {
   CLASH_DURATION_SEC,
   CLASH_TIMEOUT_ZORD_DAMAGE,
+  CLASH_TRIGGER_HP,
   CLASH_WIN_BOSS_DAMAGE,
   CLASH_WRONG_ZORD_DAMAGE,
+  ClashActionResult,
   WORD_PUZZLES,
   answerMathClash,
   backspaceWordSlot,
+  computeClashBossHit,
   createClashQteState,
   generateMathQuestion,
   generateWordChallenge,
   pickWordLetterByChar,
   pickWordTile,
   removeWordSlot,
+  shouldTriggerClashOnContact,
   tickClashQte,
 } from './clashQte';
 
@@ -145,12 +149,57 @@ describe('Word Monster QTE', () => {
     assert.equal(state.word!.slots[0], null);
 
     // Spell the exact target word
-    let finalRes = { outcome: 'none', bossDamage: 0, zordDamage: 0, message: '' };
+    let finalRes: ClashActionResult = { outcome: 'none', bossDamage: 0, zordDamage: 0, message: '' };
     for (const ch of word) {
       finalRes = pickWordLetterByChar(state, ch);
     }
     assert.equal(finalRes.outcome, 'win');
     assert.equal(finalRes.bossDamage, CLASH_WIN_BOSS_DAMAGE);
+    assert.equal(finalRes.destroysBoss, true);
     assert.equal(state.status, 'won');
+  });
+});
+
+describe('10-HP Timed Event Gating & Outcomes', () => {
+  it('deals normal damage above 10 HP without triggering timed event', () => {
+    assert.equal(CLASH_TRIGGER_HP, 10);
+    const hit1 = computeClashBossHit(600, 120);
+    assert.equal(hit1.nextHp, 480);
+    assert.equal(hit1.actualDamage, 120);
+    assert.equal(hit1.shouldTriggerClash, false);
+    assert.equal(hit1.justReachedThreshold, false);
+
+    assert.equal(shouldTriggerClashOnContact(480, 0), false);
+    assert.equal(shouldTriggerClashOnContact(11, 0), false);
+  });
+
+  it('clamps HP at exactly 10 HP and triggers timed event when crossing threshold', () => {
+    const crossing = computeClashBossHit(45, 120);
+    assert.equal(crossing.nextHp, 10);
+    assert.equal(crossing.actualDamage, 35);
+    assert.equal(crossing.shouldTriggerClash, true);
+    assert.equal(crossing.justReachedThreshold, true);
+
+    const alreadyAtTen = computeClashBossHit(10, 90);
+    assert.equal(alreadyAtTen.nextHp, 10);
+    assert.equal(alreadyAtTen.actualDamage, 0);
+    assert.equal(alreadyAtTen.shouldTriggerClash, true);
+    assert.equal(alreadyAtTen.justReachedThreshold, false);
+
+    assert.equal(shouldTriggerClashOnContact(10, 0), true);
+    assert.equal(shouldTriggerClashOnContact(10, 1.5), false);
+  });
+
+  it('marks winning as boss destruction and timeout loss as Mega Zord breakaway', () => {
+    const rng = mulberry32(314);
+    const winState = createClashQteState('math', 301, 'GIANT MATH MONSTER', rng);
+    const winRes = answerMathClash(winState, winState.math!.answer);
+    assert.equal(winRes.destroysBoss, true);
+
+    const loseState = createClashQteState('word', 302, 'GIANT WORD MONSTER', rng);
+    const loseRes = tickClashQte(loseState, CLASH_DURATION_SEC + 1);
+    assert.equal(loseRes.outcome, 'timeout');
+    assert.equal(loseRes.breaksMegaZord, true);
+    assert.equal(loseRes.zordDamage, CLASH_TIMEOUT_ZORD_DAMAGE);
   });
 });

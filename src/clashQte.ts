@@ -57,12 +57,69 @@ export interface ClashActionResult {
   bossDamage: number;
   zordDamage: number;
   message: string;
+  destroysBoss?: boolean;
+  breaksMegaZord?: boolean;
 }
 
+export interface ClashBossHitResolution {
+  nextHp: number;
+  actualDamage: number;
+  shouldTriggerClash: boolean;
+  justReachedThreshold: boolean;
+}
+
+export const CLASH_TRIGGER_HP = 10;
 export const CLASH_DURATION_SEC = 60;
 export const CLASH_WIN_BOSS_DAMAGE = 220;
 export const CLASH_WRONG_ZORD_DAMAGE = 35;
 export const CLASH_TIMEOUT_ZORD_DAMAGE = 145;
+
+/**
+ * Resolves a regular Mega Zord hit against a Giant Math/Word Monster.
+ * Monsters take normal damage down to 10 HP, never dying before the 10-HP
+ * Finisher Strength Lock timed event triggers.
+ */
+export function computeClashBossHit(
+  currentHp: number,
+  incomingDamage: number
+): ClashBossHitResolution {
+  const safeHp = Math.max(0, currentHp);
+  const safeDmg = Math.max(0, incomingDamage);
+
+  if (safeHp <= CLASH_TRIGGER_HP) {
+    return {
+      nextHp: safeHp,
+      actualDamage: 0,
+      shouldTriggerClash: true,
+      justReachedThreshold: false,
+    };
+  }
+
+  const rawNext = safeHp - safeDmg;
+  if (rawNext <= CLASH_TRIGGER_HP) {
+    return {
+      nextHp: CLASH_TRIGGER_HP,
+      actualDamage: safeHp - CLASH_TRIGGER_HP,
+      shouldTriggerClash: true,
+      justReachedThreshold: true,
+    };
+  }
+
+  return {
+    nextHp: rawNext,
+    actualDamage: safeDmg,
+    shouldTriggerClash: false,
+    justReachedThreshold: false,
+  };
+}
+
+/**
+ * Contact/grapple Strength Lock timed event only triggers once the Giant Monster
+ * has been weakened down to 10 HP (and is off cooldown).
+ */
+export function shouldTriggerClashOnContact(bossHp: number, lockCooldown: number): boolean {
+  return bossHp <= CLASH_TRIGGER_HP && lockCooldown <= 0;
+}
 
 export function createCatHeadSvg(size = 44): string {
   return `<svg width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true">
@@ -481,7 +538,7 @@ export function answerMathClash(state: ClashQteState, choice: number): ClashActi
   if (choice === state.math.answer) {
     state.status = 'won';
     state.pushBalance = 1;
-    state.lastFeedback = `GREAT JOB! ${state.math.catCount} ${state.math.operator} ${state.math.monsterCount} = ${state.math.answer}! MEGA STRIKE!`;
+    state.lastFeedback = `GREAT JOB! ${state.math.catCount} ${state.math.operator} ${state.math.monsterCount} = ${state.math.answer}! MONSTER DESTROYED!`;
     state.lastFeedbackKind = 'win';
     state.feedbackTimer = 1.6;
     return {
@@ -489,6 +546,7 @@ export function answerMathClash(state: ClashQteState, choice: number): ClashActi
       bossDamage: CLASH_WIN_BOSS_DAMAGE,
       zordDamage: 0,
       message: state.lastFeedback,
+      destroysBoss: true,
     };
   }
 
@@ -538,7 +596,7 @@ export function pickWordTile(state: ClashQteState, tileId: number): ClashActionR
   if (spelled === state.word.word) {
     state.status = 'won';
     state.pushBalance = 1;
-    state.lastFeedback = `AWESOME! YOU SPELLED "${state.word.word}"! MEGA STRIKE!`;
+    state.lastFeedback = `AWESOME! YOU SPELLED "${state.word.word}"! MONSTER DESTROYED!`;
     state.lastFeedbackKind = 'win';
     state.feedbackTimer = 1.6;
     return {
@@ -546,6 +604,7 @@ export function pickWordTile(state: ClashQteState, tileId: number): ClashActionR
       bossDamage: CLASH_WIN_BOSS_DAMAGE,
       zordDamage: 0,
       message: state.lastFeedback,
+      destroysBoss: true,
     };
   }
 
@@ -628,7 +687,7 @@ export function tickClashQte(state: ClashQteState, dt: number): ClashActionResul
   if (state.timeRemaining <= 0) {
     state.status = 'lost';
     state.pushBalance = -1;
-    state.lastFeedback = `TIME UP! ${state.bossName} LANDED A MASSIVE -${CLASH_TIMEOUT_ZORD_DAMAGE} HP HIT!`;
+    state.lastFeedback = `TIME UP! ${state.bossName} BLASTED MEGA ZORD APART (-${CLASH_TIMEOUT_ZORD_DAMAGE} HP)!`;
     state.lastFeedbackKind = 'timeout';
     state.feedbackTimer = 2.0;
     return {
@@ -636,6 +695,7 @@ export function tickClashQte(state: ClashQteState, dt: number): ClashActionResul
       bossDamage: 0,
       zordDamage: CLASH_TIMEOUT_ZORD_DAMAGE,
       message: state.lastFeedback,
+      breaksMegaZord: true,
     };
   }
 

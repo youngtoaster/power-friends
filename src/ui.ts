@@ -706,8 +706,8 @@ export class GameUI {
     const titleEl = this.clashEl.querySelector('#clash-title') as HTMLElement;
     titleEl.textContent =
       clash.kind === 'math'
-        ? 'STRENGTH LOCK: GIANT MATH MONSTER!'
-        : 'STRENGTH LOCK: GIANT WORD MONSTER!';
+        ? 'FINAL STRENGTH LOCK: DESTROY MATH MONSTER!'
+        : 'FINAL STRENGTH LOCK: DESTROY WORD MONSTER!';
 
     const secs = Math.ceil(clash.timeRemaining);
     const m = Math.floor(secs / 60);
@@ -1038,10 +1038,10 @@ export class GameUI {
       if (s.giantActive) {
         if (s.mode === 'split') {
           objEl.textContent =
-            `CO-OP MEGA ZORD • Hit Math/Word Monsters to Lock Clash • Laser: ${s.laserCooldown <= 0 ? 'READY' : s.laserCooldown.toFixed(1) + 's'}`;
+            `CO-OP MEGA ZORD • Battle Giant Monsters to 10 HP for Final Lock • Laser: ${s.laserCooldown <= 0 ? 'READY' : s.laserCooldown.toFixed(1) + 's'}`;
         } else {
           objEl.textContent =
-            'CLASH INTO GIANT MATH & WORD MONSTERS FOR STRENGTH LOCK! • [F] Laser/Punch';
+            'BATTLE GIANT MONSTERS TO 10 HP FOR FINAL STRENGTH LOCK! • [F] Laser/Punch';
         }
       } else if (s.p1.form === 'mech') {
         objEl.textContent = `${spec1.mechName} • Press [G] to Unite Mega Zord vs Giant Math & Word Monsters`;
@@ -1053,16 +1053,25 @@ export class GameUI {
     const bossWrap = this.hudEl.querySelector('#hud-boss-wrap') as HTMLElement;
     if (s.bossMaxHp > 0 && s.bossHp > 0 && !s.clash) {
       bossWrap.style.display = 'block';
+      const isFinisherReady =
+        (s.bossKind === 'math_boss' || s.bossKind === 'word_boss') && s.bossHp <= 10;
       const bn = this.hudEl.querySelector('#hud-boss-name') as HTMLElement;
-      bn.textContent = s.bossName;
-      bn.style.color =
-        s.bossKind === 'math_boss' ? '#a8ff3e' : s.bossKind === 'word_boss' ? '#ffd83b' : '#ff6bff';
-      (this.hudEl.querySelector('#hud-boss-hp-num') as HTMLElement).textContent =
-        `${Math.max(0, Math.round(s.bossHp))} / ${s.bossMaxHp}`;
+      bn.textContent = isFinisherReady ? `${s.bossName} • FINAL LOCK READY!` : s.bossName;
+      bn.style.color = isFinisherReady
+        ? '#ff5a36'
+        : s.bossKind === 'math_boss'
+          ? '#a8ff3e'
+          : s.bossKind === 'word_boss'
+            ? '#ffd83b'
+            : '#ff6bff';
+      (this.hudEl.querySelector('#hud-boss-hp-num') as HTMLElement).textContent = isFinisherReady
+        ? '10 HP — HIT TO FINISH!'
+        : `${Math.max(0, Math.round(s.bossHp))} / ${s.bossMaxHp}`;
       const bh = this.hudEl.querySelector('#hud-boss-hp') as HTMLElement;
-      bh.style.width = `${(s.bossHp / s.bossMaxHp) * 100}%`;
-      bh.style.background =
-        s.bossKind === 'math_boss'
+      bh.style.width = `${Math.max(isFinisherReady ? 4 : 0, (s.bossHp / s.bossMaxHp) * 100)}%`;
+      bh.style.background = isFinisherReady
+        ? 'linear-gradient(90deg,#ff3b5c,#ffd83b)'
+        : s.bossKind === 'math_boss'
           ? 'linear-gradient(90deg,#7c3aed,#a8ff3e)'
           : s.bossKind === 'word_boss'
             ? 'linear-gradient(90deg,#ea580c,#ffd83b)'

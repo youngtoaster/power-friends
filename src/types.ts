@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import type { SyntheticPoseOptions } from './bodyControlLogic';
 
 export type CatId = 'red' | 'blue' | 'yellow' | 'pink' | 'green';
 
@@ -251,6 +252,7 @@ export interface GameHandle {
       hp: number;
     }>;
     nextGiantSpawnTimer: number;
+    destroyingBoss: boolean;
     activeClash: {
       active: boolean;
       kind: 'math' | 'word' | null;
@@ -287,6 +289,16 @@ export interface GameHandle {
       turnRate: number;
       activeGesture: string;
       gestureLabel: string;
+      giantRig?: {
+        leftArmDir: [number, number, number];
+        leftForearmDir: [number, number, number];
+        rightArmDir: [number, number, number];
+        rightForearmDir: [number, number, number];
+        leftLegDir: [number, number, number];
+        rightLegDir: [number, number, number];
+        headYaw: number;
+        torsoRoll: number;
+      };
     };
     onlineStatus: string;
   };
@@ -302,23 +314,13 @@ export interface GameHandle {
   fireGiantLaser(): void;
   teleportToNearestObjective(): void;
   teleportToBoss(kind: 'math_boss' | 'word_boss' | 'boss'): void;
+  hitActiveClashBoss(damage: number): number | null;
   triggerClashLock(kind: 'math' | 'word'): boolean;
   answerMathClash(choice: number): void;
   pickWordTile(tileId: number): void;
   removeWordSlot(slotIndex: number): void;
   setBodyControlEnabled(enabled: boolean): void;
-  injectBodyPose(opts: {
-    turnLeft?: number;
-    kneePhase?: number;
-    marchAmp?: number;
-    leftPunchZ?: number;
-    rightPunchZ?: number;
-    handsOverhead?: boolean;
-    armsCrossed?: boolean;
-    doubleLaser?: boolean;
-    armsWideLaser?: boolean;
-    jumpLift?: number;
-  }, dt?: number): void;
+  injectBodyPose(opts: SyntheticPoseOptions, dt?: number): void;
 }
 
 declare global {

@@ -1045,6 +1045,9 @@ export function animateSittingKitty(root: THREE.Object3D, t: number, phaseOffset
   }
 }
 
+const _mirrorQuatScratch = new THREE.Quaternion();
+const _mirrorEulerScratch = new THREE.Euler();
+
 export function animateCharacterModel(
   root: THREE.Object3D,
   form: FormMode | 'giant' | 'grunt' | 'boss' | 'citizen',
@@ -1058,7 +1061,8 @@ export function animateCharacterModel(
   morphFlash = 0,
   giantAction: 'none' | 'punch' | 'punch_left' | 'laser_charge' | 'laser_fire' | 'combine_land' | 'combine_pose' | 'decombine_brace' | 'clash_lock' = 'none',
   turnRate = 0,
-  bodyMirror?: BodyMirrorPose
+  bodyMirror?: BodyMirrorPose,
+  dt = 1 / 60
 ): void {
   const moveAmt = Math.min(1, speedNorm);
   const strideFreq =
@@ -1661,18 +1665,65 @@ export function animateCharacterModel(
     const strideSwing = Math.sin(phase) * 0.54 * moveAmt;
     const kneeL = Math.max(0, -Math.cos(phase)) * 0.70 * moveAmt;
     const kneeR = Math.max(0, Math.cos(phase)) * 0.70 * moveAmt;
+    const isCinematicLock =
+      giantAction === 'combine_land' ||
+      giantAction === 'combine_pose' ||
+      giantAction === 'decombine_brace' ||
+      giantAction === 'clash_lock';
+    const liveBodyMirror = Boolean(bodyMirror && bodyMirror.active && !isCinematicLock);
+    const slerpAlpha = 1 - Math.exp(-THREE.MathUtils.clamp(dt, 1 / 120, 0.1) * 24);
 
-    // Heavy stomping titan gait + grounded heroic power stance
-    if (legL) {
-      legL.rotation.x = grounded ? strideSwing : -0.48;
-      legL.rotation.z = -0.07 * idleAmt;
+    // Heavy stomping titan gait OR exact 1:1 full-body leg mirroring!
+    // Rig mapping from behind Mega Zord (+Z forward):
+    //   LegR (+X, Yellow, screen-LEFT)  <- User's LEFT leg
+    //   LegL (-X, Blue,   screen-RIGHT) <- User's RIGHT leg
+    if (liveBodyMirror && bodyMirror) {
+      if (legR) {
+        if (bodyMirror.leftLegActive) {
+          _mirrorQuatScratch.set(
+            bodyMirror.leftLegQuat[0],
+            bodyMirror.leftLegQuat[1],
+            bodyMirror.leftLegQuat[2],
+            bodyMirror.leftLegQuat[3]
+          );
+        } else {
+          _mirrorEulerScratch.set(grounded ? -strideSwing : 0.38, 0, 0.07 * idleAmt);
+          _mirrorQuatScratch.setFromEuler(_mirrorEulerScratch);
+        }
+        legR.quaternion.slerp(_mirrorQuatScratch, slerpAlpha);
+      }
+      if (shinR) {
+        const targetShinL = bodyMirror.leftLegActive ? bodyMirror.leftShinX : grounded ? kneeR + 0.08 * idleAmt : 0.40;
+        shinR.rotation.x = THREE.MathUtils.lerp(shinR.rotation.x, targetShinL, slerpAlpha);
+      }
+      if (legL) {
+        if (bodyMirror.rightLegActive) {
+          _mirrorQuatScratch.set(
+            bodyMirror.rightLegQuat[0],
+            bodyMirror.rightLegQuat[1],
+            bodyMirror.rightLegQuat[2],
+            bodyMirror.rightLegQuat[3]
+          );
+        } else {
+          _mirrorEulerScratch.set(grounded ? strideSwing : -0.48, 0, -0.07 * idleAmt);
+          _mirrorQuatScratch.setFromEuler(_mirrorEulerScratch);
+        }
+        legL.quaternion.slerp(_mirrorQuatScratch, slerpAlpha);
+      }
+      if (shinL) {
+        const targetShinR = bodyMirror.rightLegActive ? bodyMirror.rightShinX : grounded ? kneeL + 0.08 * idleAmt : 0.76;
+        shinL.rotation.x = THREE.MathUtils.lerp(shinL.rotation.x, targetShinR, slerpAlpha);
+      }
+    } else {
+      if (legL) {
+        legL.rotation.set(grounded ? strideSwing : -0.48, 0, -0.07 * idleAmt);
+      }
+      if (legR) {
+        legR.rotation.set(grounded ? -strideSwing : 0.38, 0, 0.07 * idleAmt);
+      }
+      if (shinL) shinL.rotation.x = grounded ? kneeL + 0.08 * idleAmt : 0.76;
+      if (shinR) shinR.rotation.x = grounded ? kneeR + 0.08 * idleAmt : 0.40;
     }
-    if (legR) {
-      legR.rotation.x = grounded ? -strideSwing : 0.38;
-      legR.rotation.z = 0.07 * idleAmt;
-    }
-    if (shinL) shinL.rotation.x = grounded ? kneeL + 0.08 * idleAmt : 0.76;
-    if (shinR) shinR.rotation.x = grounded ? kneeR + 0.08 * idleAmt : 0.40;
 
     // Sculpted Lion Chest Jaw roars wide open during Feline Laser Beam charge & fire, or combine reveal!
     if (chestLionJaw) {
@@ -1842,27 +1893,74 @@ export function animateCharacterModel(
         wingR.rotation.z = -0.46 - Math.sin(t * 22) * 0.06;
         wingR.rotation.y = 0.22;
       }
+    } else if (liveBodyMirror && bodyMirror) {
+      // EXACT 1:1 FULL-BODY CAMERA PUPPETEERING (60 FPS smooth quaternion slerp!)
+      // Never overridden by canned punch or laser arm swings — your real arms & body ARE the Mega Zord!
+      // Rig anatomical mapping when viewed from behind (+Z forward):
+      //   ArmR + ForearmR (+X, Green, screen-LEFT)  <- User's LEFT arm
+      //   ArmL + ForearmL (-X, Pink,  screen-RIGHT) <- User's RIGHT arm
+      const idleBreath = Math.sin(t * 2.4) * 0.015 * idleAmt;
+      const isPowerFiring = giantAction === 'laser_fire' || giantAction === 'laser_charge' || attackTimer > 0;
+
+      if (armR && bodyMirror.leftArmActive) {
+        _mirrorQuatScratch.set(
+          bodyMirror.leftArmQuat[0],
+          bodyMirror.leftArmQuat[1],
+          bodyMirror.leftArmQuat[2],
+          bodyMirror.leftArmQuat[3]
+        );
+        armR.quaternion.slerp(_mirrorQuatScratch, slerpAlpha);
+      }
+      if (forearmR && bodyMirror.leftArmActive) {
+        forearmR.rotation.x = THREE.MathUtils.lerp(forearmR.rotation.x, bodyMirror.leftForearmX, slerpAlpha);
+      }
+
+      if (armL && bodyMirror.rightArmActive) {
+        _mirrorQuatScratch.set(
+          bodyMirror.rightArmQuat[0],
+          bodyMirror.rightArmQuat[1],
+          bodyMirror.rightArmQuat[2],
+          bodyMirror.rightArmQuat[3]
+        );
+        armL.quaternion.slerp(_mirrorQuatScratch, slerpAlpha);
+      }
+      if (forearmL && bodyMirror.rightArmActive) {
+        forearmL.rotation.x = THREE.MathUtils.lerp(forearmL.rotation.x, bodyMirror.rightForearmX, slerpAlpha);
+      }
+
+      if (torso) {
+        if (torso.userData.baseY === undefined) torso.userData.baseY = torso.position.y;
+        torso.position.y = (torso.userData.baseY as number) + (grounded ? bounce * 1.1 + idleBreath * 1.8 : 0.14);
+        torso.rotation.x = THREE.MathUtils.lerp(torso.rotation.x, bodyMirror.torsoPitch + moveAmt * 0.05, slerpAlpha);
+        torso.rotation.y = THREE.MathUtils.lerp(torso.rotation.y, bodyMirror.torsoYaw, slerpAlpha);
+        torso.rotation.z = THREE.MathUtils.lerp(torso.rotation.z, bodyMirror.torsoRoll, slerpAlpha);
+        torso.scale.set(squashXZ, stretchY, squashXZ);
+      }
+
+      const wWave = Math.sin(t * 3.0) * 0.06 + (isPowerFiring ? 0.42 : !grounded ? 0.38 : moveAmt * 0.14);
+      if (wingL) {
+        wingL.rotation.z = THREE.MathUtils.lerp(wingL.rotation.z, wWave, slerpAlpha);
+        wingL.rotation.y = THREE.MathUtils.lerp(wingL.rotation.y, isPowerFiring ? -0.24 : !grounded ? -0.22 : -0.05 * moveAmt, slerpAlpha);
+      }
+      if (wingR) {
+        wingR.rotation.z = THREE.MathUtils.lerp(wingR.rotation.z, -wWave, slerpAlpha);
+        wingR.rotation.y = THREE.MathUtils.lerp(wingR.rotation.y, isPowerFiring ? 0.24 : !grounded ? 0.22 : 0.05 * moveAmt, slerpAlpha);
+      }
     } else if (giantAction === 'laser_charge' || giantAction === 'laser_fire') {
       const isFire = giantAction === 'laser_fire';
       const vib = isFire ? Math.sin(t * 58) * 0.028 : Math.sin(t * 36) * 0.020;
       if (armR) {
-        armR.rotation.x = isFire ? -0.44 + vib : -0.66;
-        armR.rotation.z = isFire ? -0.68 : -0.48;
-        armR.rotation.y = 0;
+        armR.rotation.set(isFire ? -0.44 + vib : -0.66, 0, isFire ? -0.68 : -0.48);
       }
       if (armL) {
-        armL.rotation.x = isFire ? -0.44 - vib : -0.66;
-        armL.rotation.z = isFire ? 0.68 : 0.48;
-        armL.rotation.y = 0;
+        armL.rotation.set(isFire ? -0.44 - vib : -0.66, 0, isFire ? 0.68 : 0.48);
       }
       if (forearmR) forearmR.rotation.x = isFire ? -0.32 : -0.84;
       if (forearmL) forearmL.rotation.x = isFire ? -0.32 : -0.84;
       if (torso) {
         if (torso.userData.baseY === undefined) torso.userData.baseY = torso.position.y;
         torso.position.y = (torso.userData.baseY as number) - (isFire ? 0.16 : 0.26);
-        torso.rotation.x = isFire ? -0.22 + vib : -0.14;
-        torso.rotation.y = 0;
-        torso.rotation.z = 0;
+        torso.rotation.set(isFire ? -0.22 + vib : -0.14, 0, 0);
         torso.scale.set(1.05, 0.96, 1.05);
       }
       if (wingL) {
@@ -1882,30 +1980,32 @@ export function animateCharacterModel(
           ? -THREE.MathUtils.smoothstep(atkFrac, 0, 0.22) * 0.84
           : Math.sin(((atkFrac - 0.22) / 0.78) * Math.PI) * 2.15;
       const atkPulse = Math.sin(atkFrac * Math.PI);
-      const strikeArm = isLeftPunch ? armL : armR;
-      const strikeForearm = isLeftPunch ? forearmL : forearmR;
-      const guardArm = isLeftPunch ? armR : armL;
-      const guardForearm = isLeftPunch ? forearmR : forearmL;
-      const sSign = isLeftPunch ? 1 : -1;
+      const strikeArm = isLeftPunch ? armR : armL;
+      const strikeForearm = isLeftPunch ? forearmR : forearmL;
+      const guardArm = isLeftPunch ? armL : armR;
+      const guardForearm = isLeftPunch ? forearmL : forearmR;
+      const sSign = isLeftPunch ? -1 : 1;
 
       if (strikeArm) {
-        strikeArm.rotation.x = -0.34 - punchSnap * 0.96;
-        strikeArm.rotation.z = sSign * (0.26 + atkPulse * 0.52);
-        strikeArm.rotation.y = sSign * (atkPulse * 0.46);
+        strikeArm.rotation.set(
+          -0.34 - punchSnap * 0.96,
+          sSign * (atkPulse * 0.46),
+          sSign * (0.26 + atkPulse * 0.52)
+        );
       }
       if (strikeForearm) strikeForearm.rotation.x = -0.82 + atkPulse * 0.68;
       if (guardArm) {
-        guardArm.rotation.x = -0.72 + atkPulse * 0.28;
-        guardArm.rotation.z = -sSign * (0.30 + atkPulse * 0.22);
-        guardArm.rotation.y = -sSign * 0.28;
+        guardArm.rotation.set(
+          -0.72 + atkPulse * 0.28,
+          -sSign * 0.28,
+          -sSign * (0.30 + atkPulse * 0.22)
+        );
       }
       if (guardForearm) guardForearm.rotation.x = -0.92;
       if (torso) {
         if (torso.userData.baseY === undefined) torso.userData.baseY = torso.position.y;
         torso.position.y = (torso.userData.baseY as number) + (grounded ? bounce : 0.08);
-        torso.rotation.y = -sSign * punchSnap * 0.38;
-        torso.rotation.x = 0.16 * atkPulse + moveAmt * 0.08;
-        torso.rotation.z = Math.sin(phase) * 0.035 * moveAmt;
+        torso.rotation.set(0.16 * atkPulse + moveAmt * 0.08, -sSign * punchSnap * 0.38, Math.sin(phase) * 0.035 * moveAmt);
         torso.scale.set(squashXZ, stretchY, squashXZ);
       }
       if (wingL) {
@@ -1916,59 +2016,21 @@ export function animateCharacterModel(
         wingR.rotation.z = -0.24 * atkPulse;
         wingR.rotation.y = 0.14 * atkPulse;
       }
-    } else if (bodyMirror && bodyMirror.active) {
-      // Live Camera Body Control upper-body pose mirroring!
-      const idleBreath = Math.sin(t * 2.4) * 0.02 * idleAmt;
-      if (armL) {
-        armL.rotation.x = bodyMirror.leftArmX + strideSwing * 0.22;
-        armL.rotation.z = bodyMirror.leftArmZ;
-        armL.rotation.y = 0;
-      }
-      if (forearmL) forearmL.rotation.x = bodyMirror.leftForearmX;
-      if (armR) {
-        armR.rotation.x = bodyMirror.rightArmX - strideSwing * 0.22;
-        armR.rotation.z = bodyMirror.rightArmZ;
-        armR.rotation.y = 0;
-      }
-      if (forearmR) forearmR.rotation.x = bodyMirror.rightForearmX;
-      if (torso) {
-        if (torso.userData.baseY === undefined) torso.userData.baseY = torso.position.y;
-        torso.position.y = (torso.userData.baseY as number) + (grounded ? bounce * 1.2 + idleBreath * 2.0 : 0.14);
-        torso.rotation.y = bodyMirror.torsoYaw;
-        torso.rotation.x = moveAmt * 0.08 + idleBreath * 0.6;
-        torso.rotation.z = bodyMirror.torsoRoll;
-        torso.scale.set(squashXZ, stretchY, squashXZ);
-      }
-      const wWave = Math.sin(t * 3.0) * 0.06 + (!grounded ? 0.38 : moveAmt * 0.14);
-      if (wingL) {
-        wingL.rotation.z = wWave;
-        wingL.rotation.y = !grounded ? -0.22 : -0.05 * moveAmt;
-      }
-      if (wingR) {
-        wingR.rotation.z = -wWave;
-        wingR.rotation.y = !grounded ? 0.22 : 0.05 * moveAmt;
-      }
     } else {
       // Heroic idle power-breathing & heavy armored marching swing
       const idleBreath = Math.sin(t * 2.4) * 0.026 * idleAmt;
       if (armR) {
-        armR.rotation.x = -0.24 * idleAmt - strideSwing * 0.88;
-        armR.rotation.z = -0.18 - idleBreath * 1.5;
-        armR.rotation.y = 0;
+        armR.rotation.set(-0.24 * idleAmt - strideSwing * 0.88, 0, -0.18 - idleBreath * 1.5);
       }
       if (forearmR) forearmR.rotation.x = -0.58 * idleAmt - 0.48 * moveAmt;
       if (armL) {
-        armL.rotation.x = -0.32 * idleAmt + strideSwing * 0.88;
-        armL.rotation.z = 0.18 + idleBreath * 1.5;
-        armL.rotation.y = 0;
+        armL.rotation.set(-0.32 * idleAmt + strideSwing * 0.88, 0, 0.18 + idleBreath * 1.5);
       }
       if (forearmL) forearmL.rotation.x = -0.68 * idleAmt - 0.48 * moveAmt;
       if (torso) {
         if (torso.userData.baseY === undefined) torso.userData.baseY = torso.position.y;
         torso.position.y = (torso.userData.baseY as number) + (grounded ? bounce * 1.25 + idleBreath * 2.4 : 0.14);
-        torso.rotation.y = Math.cos(phase) * 0.11 * moveAmt;
-        torso.rotation.x = moveAmt * 0.095 + idleBreath * 0.85;
-        torso.rotation.z = Math.sin(phase) * 0.055 * moveAmt;
+        torso.rotation.set(moveAmt * 0.095 + idleBreath * 0.85, Math.cos(phase) * 0.11 * moveAmt, Math.sin(phase) * 0.055 * moveAmt);
         torso.scale.set(squashXZ, stretchY, squashXZ);
       }
       const wWave = Math.sin(t * 3.0) * 0.06 + (!grounded ? 0.38 : moveAmt * 0.14);
@@ -1983,15 +2045,20 @@ export function animateCharacterModel(
     }
 
     if (head) {
-      head.rotation.x = -(moveAmt * 0.06) + Math.sin(t * 2.0) * 0.03 * idleAmt;
-      head.rotation.y =
-        giantAction === 'punch'
-          ? -0.18
-          : giantAction === 'punch_left'
-            ? 0.18
-            : bodyMirror && bodyMirror.active
-              ? bodyMirror.headYaw
+      if (liveBodyMirror && bodyMirror) {
+        head.rotation.x = THREE.MathUtils.lerp(head.rotation.x, bodyMirror.headPitch, slerpAlpha);
+        head.rotation.y = THREE.MathUtils.lerp(head.rotation.y, bodyMirror.headYaw, slerpAlpha);
+        head.rotation.z = THREE.MathUtils.lerp(head.rotation.z, bodyMirror.headRoll, slerpAlpha);
+      } else {
+        head.rotation.x = -(moveAmt * 0.06) + Math.sin(t * 2.0) * 0.03 * idleAmt;
+        head.rotation.y =
+          giantAction === 'punch'
+            ? -0.18
+            : giantAction === 'punch_left'
+              ? 0.18
               : Math.sin(t * 1.1) * 0.07 * idleAmt;
+        head.rotation.z = 0;
+      }
     }
     return;
   }

@@ -180,9 +180,20 @@ export interface CatAgent {
   aiTargetOffsetAngle: number;
 }
 
+export type EnemyKind = 'grunt' | 'boss' | 'math_boss' | 'word_boss';
+
+export function isBossKind(kind: EnemyKind): boolean {
+  return kind === 'boss' || kind === 'math_boss' || kind === 'word_boss';
+}
+
+export function isClashBossKind(kind: EnemyKind): kind is 'math_boss' | 'word_boss' {
+  return kind === 'math_boss' || kind === 'word_boss';
+}
+
 export interface EnemyUnit {
   id: number;
-  kind: 'grunt' | 'boss';
+  kind: EnemyKind;
+  displayName?: string;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   yaw: number;
@@ -190,6 +201,9 @@ export interface EnemyUnit {
   maxHp: number;
   hitFlash: number;
   attackCooldown: number;
+  lockCooldown: number;
+  clashAnimAction?: 'idle' | 'walk' | 'clash_lock' | 'hurt' | 'big_hit';
+  clashAnimTimer?: number;
   animTime: number;
   alive: boolean;
 }
@@ -225,9 +239,28 @@ export interface GameHandle {
     enemiesDefeated: number;
     giantActive: boolean;
     giantSequence: GiantSequenceState;
+    giantHp: number;
+    giantMaxHp: number;
     mechsReadyCount: number;
     destroyedBuildings: number;
     destroyedProps: number;
+    activeClashBosses: Array<{
+      kind: 'math_boss' | 'word_boss';
+      x: number;
+      z: number;
+      hp: number;
+    }>;
+    nextGiantSpawnTimer: number;
+    activeClash: {
+      active: boolean;
+      kind: 'math' | 'word' | null;
+      bossName: string;
+      timeRemaining: number;
+      status: 'active' | 'won' | 'lost' | null;
+      wrongCount: number;
+      mathAnswer?: number;
+      wordTarget?: string;
+    };
     controllers: Array<{ slot: number; label: string; brand: string }>;
     player: {
       catId: CatId;
@@ -245,6 +278,16 @@ export interface GameHandle {
       y: number;
       z: number;
     };
+    bodyControl: {
+      enabled: boolean;
+      running: boolean;
+      status: string;
+      tracking: boolean;
+      walkSpeed: number;
+      turnRate: number;
+      activeGesture: string;
+      gestureLabel: string;
+    };
     onlineStatus: string;
   };
   sim(seconds: number): void;
@@ -258,6 +301,24 @@ export interface GameHandle {
   toggleGiantRobot(): void;
   fireGiantLaser(): void;
   teleportToNearestObjective(): void;
+  teleportToBoss(kind: 'math_boss' | 'word_boss' | 'boss'): void;
+  triggerClashLock(kind: 'math' | 'word'): boolean;
+  answerMathClash(choice: number): void;
+  pickWordTile(tileId: number): void;
+  removeWordSlot(slotIndex: number): void;
+  setBodyControlEnabled(enabled: boolean): void;
+  injectBodyPose(opts: {
+    turnLeft?: number;
+    kneePhase?: number;
+    marchAmp?: number;
+    leftPunchZ?: number;
+    rightPunchZ?: number;
+    handsOverhead?: boolean;
+    armsCrossed?: boolean;
+    doubleLaser?: boolean;
+    armsWideLaser?: boolean;
+    jumpLift?: number;
+  }, dt?: number): void;
 }
 
 declare global {

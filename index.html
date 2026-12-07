@@ -4,6 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>POWER FRIENDS</title>
+  <meta name="description" content="POWER FRIENDS — 3D Open-World Superhero Cat Action Adventure with Mega Zord, Giant Math Monster, and Giant Word Monster!">
+  <meta property="og:title" content="POWER FRIENDS">
+  <meta property="og:description" content="Unite all 5 Animal Mechs into the Mega Zord and overpower the Giant Math Monster and Giant Word Monster!">
   <link rel="icon" type="image/x-icon" href="favicon.ico">
   <style>
     @font-face {
@@ -61,41 +64,45 @@
       z-index: 10;
     }
 
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+
     .comic-btn {
       pointer-events: auto;
       font-family: 'Bangers', sans-serif;
-      letter-spacing: 0.05em;
-      border: 3px solid #12141e;
+      letter-spacing: 0.055em;
+      border: 3px solid #0e1220;
       border-radius: 10px;
-      box-shadow: 0 4px 0 #12141e;
+      box-shadow: 0 4px 0 #0e1220, inset 0 2px 0 rgba(255, 255, 255, 0.25);
       cursor: pointer;
       min-height: 44px;
       transition: transform 0.08s ease, box-shadow 0.08s ease, filter 0.1s ease;
     }
     .comic-btn:hover {
       transform: translateY(-2px);
-      box-shadow: 0 6px 0 #12141e;
-      filter: brightness(1.06);
+      box-shadow: 0 6px 0 #0e1220, inset 0 2px 0 rgba(255, 255, 255, 0.35);
+      filter: brightness(1.07);
     }
     .comic-btn:active {
       transform: translateY(2px);
-      box-shadow: 0 2px 0 #12141e;
+      box-shadow: 0 2px 0 #0e1220;
     }
     .comic-btn:focus-visible {
       outline: 3px solid #ffd83b;
       outline-offset: 2px;
     }
     .comic-btn:disabled {
-      opacity: 0.48;
+      opacity: 0.45;
       cursor: not-allowed;
       transform: none;
     }
 
     .comic-plate {
-      background: rgba(16, 22, 42, 0.88);
-      border: 3px solid #12141e;
+      background: linear-gradient(165deg, rgba(20, 29, 56, 0.94) 0%, rgba(12, 18, 36, 0.94) 100%);
+      border: 3px solid #0e1220;
       border-radius: 12px;
-      box-shadow: 4px 4px 0 #12141e;
+      box-shadow: 4px 4px 0 #0e1220, inset 0 1px 0 rgba(160, 214, 255, 0.22);
     }
 
     .pf-logo-img {
@@ -103,7 +110,7 @@
       max-height: 22dvh;
       height: auto;
       object-fit: contain;
-      filter: drop-shadow(0 6px 0 #12141e) drop-shadow(0 12px 24px rgba(10, 14, 28, 0.55));
+      filter: drop-shadow(0 6px 0 #0e1220) drop-shadow(0 12px 24px rgba(8, 12, 26, 0.58));
       pointer-events: none;
     }
 
@@ -115,7 +122,7 @@
       align-items: center;
       justify-content: flex-start;
       padding: max(20px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(32px, env(safe-area-inset-left));
-      background: linear-gradient(90deg, rgba(12, 18, 36, 0.72) 0%, rgba(12, 18, 36, 0.36) 36%, rgba(12, 18, 36, 0.02) 62%, rgba(12, 18, 36, 0.0) 100%);
+      background: linear-gradient(90deg, rgba(10, 16, 36, 0.78) 0%, rgba(10, 16, 36, 0.38) 38%, rgba(10, 16, 36, 0.02) 64%, rgba(10, 16, 36, 0.0) 100%);
       pointer-events: auto;
       z-index: 12;
     }
@@ -133,6 +140,169 @@
       flex-direction: column;
       gap: 9px;
       width: 100%;
+    }
+
+    /* Strength Lock Clash QTE Overlay */
+    .clash-overlay {
+      display: none;
+      position: fixed;
+      left: 50%;
+      bottom: max(14px, env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      width: min(760px, calc(100vw - 24px));
+      z-index: 28;
+      pointer-events: auto;
+    }
+
+    .clash-card {
+      background: linear-gradient(175deg, rgba(19, 27, 56, 0.96) 0%, rgba(11, 16, 34, 0.98) 100%);
+      border: 4px solid #0e1220;
+      border-radius: 16px;
+      box-shadow: 0 8px 0 #0e1220, 0 0 0 3px #ffd83b;
+      padding: 14px 18px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    .clash-equation-box {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      background: rgba(9, 13, 28, 0.85);
+      border: 3px solid #2b3c6e;
+      border-radius: 12px;
+      padding: 10px 14px;
+    }
+
+    .clash-head-group {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .clash-head-grid {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 4px;
+      max-width: 220px;
+    }
+
+    .clash-choices-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+    }
+
+    .clash-choice-btn {
+      min-height: 58px;
+      font-size: 32px;
+      color: #ffffff;
+      text-shadow: 2px 2px 0 #0e1220;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      position: relative;
+    }
+
+    .clash-word-layout {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      flex-wrap: wrap;
+      background: rgba(9, 13, 28, 0.85);
+      border: 3px solid #2b3c6e;
+      border-radius: 12px;
+      padding: 12px 16px;
+    }
+
+    .clash-picture-box {
+      width: 116px;
+      height: 116px;
+      border-radius: 14px;
+      border: 3px solid #ffd83b;
+      box-shadow: 0 4px 0 #0e1220;
+      overflow: hidden;
+      flex-shrink: 0;
+      background: #ffffff;
+    }
+
+    .clash-picture-box svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .clash-word-slots {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    .clash-slot-btn {
+      width: 58px;
+      height: 62px;
+      font-family: 'Bangers', sans-serif;
+      font-size: 34px;
+      letter-spacing: 0.04em;
+      border-radius: 10px;
+      border: 3px dashed #5fa8ff;
+      background: rgba(24, 38, 76, 0.72);
+      color: #ffd83b;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.45);
+      transition: transform 0.08s ease;
+    }
+
+    .clash-slot-btn.filled {
+      border-style: solid;
+      border-color: #0e1220;
+      background: #ffd83b;
+      color: #0e1220;
+      box-shadow: 0 4px 0 #0e1220;
+    }
+
+    .clash-tile-bank {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    .clash-tile-btn {
+      width: 58px;
+      height: 58px;
+      font-size: 32px;
+      background: #2898ff;
+      color: #ffffff;
+      text-shadow: 2px 2px 0 #0e1220;
+    }
+
+    .clash-tile-btn.used {
+      opacity: 0.25;
+      pointer-events: none;
+    }
+
+    @keyframes clashShake {
+      0%, 100% { transform: translateX(-50%); }
+      20% { transform: translateX(calc(-50% - 8px)); }
+      40% { transform: translateX(calc(-50% + 8px)); }
+      60% { transform: translateX(calc(-50% - 5px)); }
+      80% { transform: translateX(calc(-50% + 5px)); }
+    }
+
+    .clash-overlay.shake {
+      animation: clashShake 0.32s ease;
     }
 
     @media (max-width: 780px) {
@@ -153,6 +323,18 @@
         max-height: 15dvh;
         margin: 0 auto;
       }
+      .clash-choices-grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+      .clash-picture-box {
+        width: 88px;
+        height: 88px;
+      }
+      .clash-slot-btn, .clash-tile-btn {
+        width: 48px;
+        height: 50px;
+        font-size: 26px;
+      }
     }
 
     .touch-pad-layer {
@@ -169,9 +351,9 @@
       width: 132px;
       height: 132px;
       border-radius: 50%;
-      background: rgba(16, 22, 42, 0.52);
-      border: 3px solid rgba(255, 216, 59, 0.82);
-      box-shadow: 0 4px 0 #12141e;
+      background: rgba(16, 22, 42, 0.56);
+      border: 3px solid rgba(255, 216, 59, 0.85);
+      box-shadow: 0 4px 0 #0e1220;
       pointer-events: auto;
       touch-action: none;
       display: flex;
@@ -184,8 +366,8 @@
       height: 54px;
       border-radius: 50%;
       background: #ffd83b;
-      border: 3px solid #12141e;
-      box-shadow: 0 3px 0 #12141e;
+      border: 3px solid #0e1220;
+      box-shadow: 0 3px 0 #0e1220;
       pointer-events: none;
       transform: translate(0px, 0px);
     }
@@ -207,8 +389,8 @@
       width: 54px;
       height: 54px;
       border-radius: 50%;
-      border: 3px solid #12141e;
-      box-shadow: 0 4px 0 #12141e;
+      border: 3px solid #0e1220;
+      box-shadow: 0 4px 0 #0e1220;
       font-family: 'ChakraPetch', sans-serif;
       font-size: 11px;
       font-weight: 700;
@@ -230,7 +412,7 @@
 
     .touch-act-btn:active {
       transform: translateY(2px);
-      box-shadow: 0 2px 0 #12141e;
+      box-shadow: 0 2px 0 #0e1220;
     }
 
     @media (max-width: 780px) {
@@ -278,9 +460,138 @@
         height: 58px;
       }
     }
+    /* Settings Switch & Gesture Guide */
+    .settings-toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 12px 14px;
+      background: #0b1020;
+      border-radius: 10px;
+      border: 2px solid #2a3761;
+    }
+
+    .settings-switch {
+      pointer-events: auto;
+      position: relative;
+      width: 66px;
+      height: 36px;
+      min-height: 44px;
+      border-radius: 10px;
+      border: 3px solid #0e1220;
+      background: #2b3554;
+      color: #dce4ff;
+      font-family: 'Bangers', sans-serif;
+      font-size: 16px;
+      letter-spacing: 0.06em;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 3px 0 #0e1220;
+      flex-shrink: 0;
+      transition: background 0.12s ease, transform 0.08s ease;
+    }
+
+    .settings-switch[aria-checked="true"] {
+      background: #22a853;
+      color: #ffffff;
+    }
+
+    .settings-switch:active {
+      transform: translateY(2px);
+      box-shadow: 0 1px 0 #0e1220;
+    }
+
+    .settings-switch:focus-visible {
+      outline: 3px solid #ffd83b;
+      outline-offset: 2px;
+    }
+
+    .gesture-list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px 14px;
+      padding: 10px 12px;
+      background: #0b1020;
+      border-radius: 10px;
+      border: 2px solid #263052;
+      font-size: 12px;
+      line-height: 1.35;
+    }
+
+    .gesture-item {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      border-left: 3px solid #38e8ff;
+      padding-left: 8px;
+    }
+
+    /* Mega Zord Camera Body Control PIP HUD */
+    .body-pip {
+      display: none;
+      position: fixed;
+      right: 14px;
+      bottom: 14px;
+      width: 232px;
+      padding: 8px;
+      background: rgba(13, 20, 42, 0.94);
+      border: 3px solid #38e8ff;
+      border-radius: 14px;
+      box-shadow: 0 6px 0 #0e1220, 0 12px 28px rgba(0, 0, 0, 0.55);
+      pointer-events: auto;
+      z-index: 18;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .body-pip-canvas {
+      display: block;
+      width: 100%;
+      height: 142px;
+      border-radius: 8px;
+      border: 2px solid #0e1220;
+      background: #070d1e;
+    }
+
+    .body-pip-bars {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      font-family: 'ChakraPetch', sans-serif;
+      font-size: 10px;
+      color: #b8c7ee;
+    }
+
+    .body-pip-track {
+      height: 6px;
+      background: #090e1b;
+      border-radius: 4px;
+      border: 1px solid #263052;
+      overflow: hidden;
+      position: relative;
+      margin-top: 2px;
+    }
+
+    @media (max-width: 780px) {
+      .gesture-list {
+        grid-template-columns: 1fr;
+      }
+      .body-pip {
+        width: 168px;
+        right: 10px;
+        bottom: auto;
+        top: 66px;
+      }
+      .body-pip-canvas {
+        height: 104px;
+      }
+    }
   </style>
 </head>
-<body>
+<body data-state="title">
   <canvas id="game-canvas"></canvas>
   <div id="ui-root"></div>
   <script type="module" src="/src/main.ts"></script>

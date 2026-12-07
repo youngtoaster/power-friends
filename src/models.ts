@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CAT_ORDER, CAT_SPECS, CatId, FormMode } from './types';
+import { BodyMirrorPose } from './bodyControlLogic';
+import {
+  createOverhauledToonGradient,
+  getHeroSuitBumpTexture,
+  getKittyFurBumpTexture,
+  getMechPanelBumpTexture,
+} from './artOverhaul';
 
 export interface LoadedModels {
   kitties: Record<CatId, THREE.Group>;
@@ -77,20 +84,8 @@ export function createContactShadowMesh(radiusX = 1, radiusZ = radiusX): THREE.M
 
 export function getComicGradientMap(): THREE.DataTexture {
   if (cachedGradientMap) return cachedGradientMap;
-  // Crisp 4-band comic cel-shading ramp with rich cool indigo shadows & punchy sunlit highlights
-  const data = new Uint8Array([
-    48, 60, 108, 255,
-    120, 138, 186, 255,
-    224, 234, 248, 255,
-    255, 255, 255, 255,
-  ]);
-  const tex = new THREE.DataTexture(data, 4, 1, THREE.RGBAFormat);
-  tex.minFilter = THREE.NearestFilter;
-  tex.magFilter = THREE.NearestFilter;
-  tex.generateMipmaps = false;
-  tex.needsUpdate = true;
-  cachedGradientMap = tex;
-  return tex;
+  cachedGradientMap = createOverhauledToonGradient();
+  return cachedGradientMap;
 }
 
 export interface ComicRimOptions {
@@ -460,13 +455,33 @@ function convertToComicMaterial(
     const isGlossyNose = meshName === 'Nose';
     const isInkAccent = meshName.includes('Lash') || meshName.includes('Mouth') || meshName.includes('Whisker');
 
+    const bumpOverlay =
+      isStylizedEye || isInkAccent || isGlossyNose
+        ? null
+        : furSoftness > 0.05
+          ? getKittyFurBumpTexture()
+          : heroArmor
+            ? getHeroSuitBumpTexture()
+            : isMetallicHardware || specStrength >= 0.3
+              ? getMechPanelBumpTexture()
+              : null;
+
+    const upgradedColor = std.color.clone();
+    if (!isStylizedEye && !isInkAccent) {
+      const hsl = { h: 0, s: 0, l: 0 };
+      upgradedColor.getHSL(hsl);
+      upgradedColor.setHSL(hsl.h, Math.min(1, hsl.s * 1.12), Math.min(0.95, hsl.l * 1.04));
+    }
+
     const toon = new THREE.MeshToonMaterial({
       name: std.name,
-      color: std.color.clone(),
+      color: upgradedColor,
       map: std.map ?? null,
+      bumpMap: bumpOverlay,
+      bumpScale: furSoftness > 0.05 ? 0.028 : heroArmor ? 0.032 : 0.045,
       emissive: isStylizedEye ? new THREE.Color(0xffffff) : std.emissive.clone(),
       emissiveMap: isStylizedEye ? (std.map ?? null) : null,
-      emissiveIntensity: isStylizedEye ? 0.42 : std.emissiveIntensity,
+      emissiveIntensity: isStylizedEye ? 0.46 : std.emissiveIntensity,
       gradientMap: grad,
       transparent: std.transparent,
       opacity: std.opacity,
@@ -1041,8 +1056,9 @@ export function animateCharacterModel(
   wallRunning = false,
   catId?: CatId,
   morphFlash = 0,
-  giantAction: 'none' | 'punch' | 'laser_charge' | 'laser_fire' | 'combine_land' | 'combine_pose' | 'decombine_brace' = 'none',
-  turnRate = 0
+  giantAction: 'none' | 'punch' | 'punch_left' | 'laser_charge' | 'laser_fire' | 'combine_land' | 'combine_pose' | 'decombine_brace' | 'clash_lock' = 'none',
+  turnRate = 0,
+  bodyMirror?: BodyMirrorPose
 ): void {
   const moveAmt = Math.min(1, speedNorm);
   const strideFreq =
@@ -1785,6 +1801,47 @@ export function animateCharacterModel(
         wingR.rotation.z = -0.42 - vib * 2;
         wingR.rotation.y = 0.22;
       }
+    } else if (giantAction === 'clash_lock') {
+      // Intense Mega Zord Strength Lock Grapple: wide power stance, both hands locked forward straining!
+      const strain = Math.sin(t * 30) * 0.045;
+      if (legL) {
+        legL.rotation.x = -0.28;
+        legL.rotation.z = -0.18;
+      }
+      if (legR) {
+        legR.rotation.x = 0.32;
+        legR.rotation.z = 0.18;
+      }
+      if (shinL) shinL.rotation.x = 0.34;
+      if (shinR) shinR.rotation.x = 0.28;
+      if (armR) {
+        armR.rotation.x = -1.32 + strain;
+        armR.rotation.z = -0.22;
+        armR.rotation.y = -0.28;
+      }
+      if (armL) {
+        armL.rotation.x = -1.32 - strain;
+        armL.rotation.z = 0.22;
+        armL.rotation.y = 0.28;
+      }
+      if (forearmR) forearmR.rotation.x = -0.34;
+      if (forearmL) forearmL.rotation.x = -0.34;
+      if (torso) {
+        if (torso.userData.baseY === undefined) torso.userData.baseY = torso.position.y;
+        torso.position.y = (torso.userData.baseY as number) - 0.34 + Math.sin(t * 16) * 0.05;
+        torso.rotation.x = 0.22;
+        torso.rotation.y = Math.sin(t * 10) * 0.05;
+        torso.rotation.z = strain;
+        torso.scale.set(1.04, 0.97, 1.04);
+      }
+      if (wingL) {
+        wingL.rotation.z = 0.46 + Math.sin(t * 22) * 0.06;
+        wingL.rotation.y = -0.22;
+      }
+      if (wingR) {
+        wingR.rotation.z = -0.46 - Math.sin(t * 22) * 0.06;
+        wingR.rotation.y = 0.22;
+      }
     } else if (giantAction === 'laser_charge' || giantAction === 'laser_fire') {
       const isFire = giantAction === 'laser_fire';
       const vib = isFire ? Math.sin(t * 58) * 0.028 : Math.sin(t * 36) * 0.020;
@@ -1816,31 +1873,37 @@ export function animateCharacterModel(
         wingR.rotation.z = isFire ? -0.50 - vib * 2 : -0.34;
         wingR.rotation.y = isFire ? 0.26 : 0.16;
       }
-    } else if (giantAction === 'punch' || attackTimer > 0) {
-      // 3-phase Titan Haymaker Punch (windup -> explosive forward smash -> follow-through)
+    } else if (giantAction === 'punch' || giantAction === 'punch_left' || attackTimer > 0) {
+      // 3-phase Titan Haymaker Punch (supports both RIGHT and LEFT fists!)
+      const isLeftPunch = giantAction === 'punch_left';
       const atkFrac = THREE.MathUtils.clamp(1 - attackTimer / 0.42, 0, 1);
       const punchSnap =
         atkFrac < 0.22
           ? -THREE.MathUtils.smoothstep(atkFrac, 0, 0.22) * 0.84
           : Math.sin(((atkFrac - 0.22) / 0.78) * Math.PI) * 2.15;
       const atkPulse = Math.sin(atkFrac * Math.PI);
-      if (armR) {
-        armR.rotation.x = -0.34 - punchSnap * 0.96;
-        armR.rotation.z = -0.26 - atkPulse * 0.52;
-        armR.rotation.y = -atkPulse * 0.46;
+      const strikeArm = isLeftPunch ? armL : armR;
+      const strikeForearm = isLeftPunch ? forearmL : forearmR;
+      const guardArm = isLeftPunch ? armR : armL;
+      const guardForearm = isLeftPunch ? forearmR : forearmL;
+      const sSign = isLeftPunch ? 1 : -1;
+
+      if (strikeArm) {
+        strikeArm.rotation.x = -0.34 - punchSnap * 0.96;
+        strikeArm.rotation.z = sSign * (0.26 + atkPulse * 0.52);
+        strikeArm.rotation.y = sSign * (atkPulse * 0.46);
       }
-      if (forearmR) forearmR.rotation.x = -0.82 + atkPulse * 0.68;
-      if (armL) {
-        // Left Pink Aero Shield guards heroically!
-        armL.rotation.x = -0.72 + atkPulse * 0.28;
-        armL.rotation.z = 0.30 + atkPulse * 0.22;
-        armL.rotation.y = 0.28;
+      if (strikeForearm) strikeForearm.rotation.x = -0.82 + atkPulse * 0.68;
+      if (guardArm) {
+        guardArm.rotation.x = -0.72 + atkPulse * 0.28;
+        guardArm.rotation.z = -sSign * (0.30 + atkPulse * 0.22);
+        guardArm.rotation.y = -sSign * 0.28;
       }
-      if (forearmL) forearmL.rotation.x = -0.92;
+      if (guardForearm) guardForearm.rotation.x = -0.92;
       if (torso) {
         if (torso.userData.baseY === undefined) torso.userData.baseY = torso.position.y;
         torso.position.y = (torso.userData.baseY as number) + (grounded ? bounce : 0.08);
-        torso.rotation.y = punchSnap * 0.38;
+        torso.rotation.y = -sSign * punchSnap * 0.38;
         torso.rotation.x = 0.16 * atkPulse + moveAmt * 0.08;
         torso.rotation.z = Math.sin(phase) * 0.035 * moveAmt;
         torso.scale.set(squashXZ, stretchY, squashXZ);
@@ -1852,6 +1915,38 @@ export function animateCharacterModel(
       if (wingR) {
         wingR.rotation.z = -0.24 * atkPulse;
         wingR.rotation.y = 0.14 * atkPulse;
+      }
+    } else if (bodyMirror && bodyMirror.active) {
+      // Live Camera Body Control upper-body pose mirroring!
+      const idleBreath = Math.sin(t * 2.4) * 0.02 * idleAmt;
+      if (armL) {
+        armL.rotation.x = bodyMirror.leftArmX + strideSwing * 0.22;
+        armL.rotation.z = bodyMirror.leftArmZ;
+        armL.rotation.y = 0;
+      }
+      if (forearmL) forearmL.rotation.x = bodyMirror.leftForearmX;
+      if (armR) {
+        armR.rotation.x = bodyMirror.rightArmX - strideSwing * 0.22;
+        armR.rotation.z = bodyMirror.rightArmZ;
+        armR.rotation.y = 0;
+      }
+      if (forearmR) forearmR.rotation.x = bodyMirror.rightForearmX;
+      if (torso) {
+        if (torso.userData.baseY === undefined) torso.userData.baseY = torso.position.y;
+        torso.position.y = (torso.userData.baseY as number) + (grounded ? bounce * 1.2 + idleBreath * 2.0 : 0.14);
+        torso.rotation.y = bodyMirror.torsoYaw;
+        torso.rotation.x = moveAmt * 0.08 + idleBreath * 0.6;
+        torso.rotation.z = bodyMirror.torsoRoll;
+        torso.scale.set(squashXZ, stretchY, squashXZ);
+      }
+      const wWave = Math.sin(t * 3.0) * 0.06 + (!grounded ? 0.38 : moveAmt * 0.14);
+      if (wingL) {
+        wingL.rotation.z = wWave;
+        wingL.rotation.y = !grounded ? -0.22 : -0.05 * moveAmt;
+      }
+      if (wingR) {
+        wingR.rotation.z = -wWave;
+        wingR.rotation.y = !grounded ? 0.22 : 0.05 * moveAmt;
       }
     } else {
       // Heroic idle power-breathing & heavy armored marching swing
@@ -1889,7 +1984,14 @@ export function animateCharacterModel(
 
     if (head) {
       head.rotation.x = -(moveAmt * 0.06) + Math.sin(t * 2.0) * 0.03 * idleAmt;
-      head.rotation.y = giantAction === 'punch' ? -0.18 : Math.sin(t * 1.1) * 0.07 * idleAmt;
+      head.rotation.y =
+        giantAction === 'punch'
+          ? -0.18
+          : giantAction === 'punch_left'
+            ? 0.18
+            : bodyMirror && bodyMirror.active
+              ? bodyMirror.headYaw
+              : Math.sin(t * 1.1) * 0.07 * idleAmt;
     }
     return;
   }

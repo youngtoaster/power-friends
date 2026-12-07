@@ -1,6 +1,19 @@
 import * as THREE from 'three';
 import { BuildingBox, DestructibleProp, PropKind } from './types';
 import { applyComicRimShader, createContactShadowMesh, getComicGradientMap, LoadedModels } from './models';
+import {
+  createOverhauledBrickFacade,
+  createOverhauledClassicFacade,
+  createOverhauledGlassFacade,
+  createOverhauledGrassTexture,
+  createOverhauledMedallionTexture,
+  createOverhauledPlazaTexture,
+  createOverhauledRoadTexture,
+  createOverhauledRooftopTexture,
+  createOverhauledSkylineTexture,
+  createOverhauledStorefrontFacade,
+  createRoadBumpTexture,
+} from './artOverhaul';
 
 export interface CollectibleRing {
   pos: THREE.Vector3;
@@ -735,9 +748,9 @@ function createComicSkyDome(): { mesh: THREE.Mesh; uniforms: { uTime: { value: n
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
-      topColor: { value: new THREE.Color(0x0b48c4) },
-      midColor: { value: new THREE.Color(0x45b8ff) },
-      horizonColor: { value: new THREE.Color(0xaedcff) },
+      topColor: { value: new THREE.Color(0x0f3ec4) },
+      midColor: { value: new THREE.Color(0x3ec2ff) },
+      horizonColor: { value: new THREE.Color(0xc2ecff) },
       sunDir: { value: WORLD_SUN_DIR.clone() },
       uTime,
     },
@@ -984,11 +997,15 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
     });
   });
 
-  // 1. Rich Comic-Book City Asphalt Ground (procedural aggregate grain + specular/roughness variation)
-  const roadTex = createRichRoadTexture(34, 34, maxAnisotropy);
+  // 1. Overhauled High-Craft City Asphalt Ground (procedural aggregate + bump detail + specular variation)
+  const roadTex = createOverhauledRoadTexture();
+  roadTex.anisotropy = maxAnisotropy;
+  const roadBump = createRoadBumpTexture();
   const groundMat = applyComicSurfaceShader(
     new THREE.MeshToonMaterial({
       map: roadTex,
+      bumpMap: roadBump,
+      bumpScale: 0.04,
       color: 0xffffff,
       gradientMap: grad,
     }),
@@ -999,11 +1016,12 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
   ground.receiveShadow = true;
   group.add(ground);
 
-  // 2. Central Park Meadow (seamless painterly grass/clover) & Travertine Walkways
-  const grassTex = createRichGrassTexture(7, 7, maxAnisotropy);
+  // 2. Overhauled Painterly Central Park Meadow & Ornate Travertine Walkways
+  const grassTex = createOverhauledGrassTexture();
+  grassTex.anisotropy = maxAnisotropy;
   const parkMat = new THREE.MeshToonMaterial({
     map: grassTex,
-    color: 0xf0fff0,
+    color: 0xf4fff2,
     gradientMap: grad,
   });
   const park = new THREE.Mesh(new THREE.BoxGeometry(52, 0.25, 52), parkMat);
@@ -1012,14 +1030,15 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
   addInkEdges(park, 40);
   group.add(park);
 
-  const curbMat = new THREE.MeshToonMaterial({ color: 0xebe1cc, gradientMap: grad });
+  const curbMat = new THREE.MeshToonMaterial({ color: 0xf0e6d2, gradientMap: grad });
   const parkCurb = new THREE.Mesh(new THREE.BoxGeometry(53.8, 0.18, 53.8), curbMat);
   parkCurb.position.set(0, 0.09, -16);
   parkCurb.receiveShadow = true;
   addInkEdges(parkCurb, 45);
   group.add(parkCurb);
 
-  const sidewalkTex = createRichPlazaTexture(5, 5, maxAnisotropy);
+  const sidewalkTex = createOverhauledPlazaTexture();
+  sidewalkTex.anisotropy = maxAnisotropy;
   const sidewalkMat = applyComicSurfaceShader(
     new THREE.MeshToonMaterial({ map: sidewalkTex, gradientMap: grad }),
     'sidewalk'
@@ -1160,7 +1179,7 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
 
   const medallionMat = applyComicSurfaceShader(
     new THREE.MeshToonMaterial({
-      map: createPlazaMedallionTexture(maxAnisotropy),
+      map: createOverhauledMedallionTexture(),
       gradientMap: grad,
     }),
     'plaza'
@@ -1903,12 +1922,15 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
     });
   });
 
-  // 3. Multi-Tiered Comic-Book City Architecture (3D window frames, balconies, neon signs, rooftop details)
-  const brickTex = loadTiledTexture('assets/textures/facade_brick_comic.png', 1, 1, maxAnisotropy);
-  const glassTex = loadTiledTexture('assets/textures/facade_tower_glass.png', 1, 1, maxAnisotropy);
-  const storefrontTex = loadTiledTexture('assets/textures/facade_storefront.png', 1, 1, maxAnisotropy);
-  const classicTex = loadTiledTexture('assets/textures/building_facade.png', 1, 1, maxAnisotropy);
-  const roofTex = loadTiledTexture('assets/textures/rooftop_tiles.png', 2, 2, maxAnisotropy);
+  // 3. Overhauled High-Craft Comic-Book City Architecture (procedural crisp facades, balconies, neon signs, rooftop details)
+  const brickTex = createOverhauledBrickFacade();
+  const glassTex = createOverhauledGlassFacade();
+  const storefrontTex = createOverhauledStorefrontFacade();
+  const classicTex = createOverhauledClassicFacade();
+  const roofTex = createOverhauledRooftopTexture();
+  for (const t of [brickTex, glassTex, storefrontTex, classicTex, roofTex]) {
+    t.anisotropy = maxAnisotropy;
+  }
 
   const roofMat = new THREE.MeshToonMaterial({ map: roofTex, gradientMap: grad });
   const trimMat = new THREE.MeshToonMaterial({ color: 0x1e2538, gradientMap: grad });
@@ -2511,7 +2533,8 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
   }
 
   // Layered Comic Metropolis Skyline with Lit Window Facades & Cohesive Atmospheric Depth Haze
-  const skylineFacadeTex = createSkylineFacadeTexture(maxAnisotropy);
+  const skylineFacadeTex = createOverhauledSkylineTexture();
+  skylineFacadeTex.anisotropy = maxAnisotropy;
   const makeSkylineMat = (tintHex: number, emissiveHex: number, heightBlendMax: number, distBlend: number) => {
     const tex = skylineFacadeTex.clone();
     tex.needsUpdate = true;

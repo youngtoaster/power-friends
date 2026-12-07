@@ -4,6 +4,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 
 import {
@@ -18,10 +19,19 @@ import {
   PlayMode,
   Projectile,
   PropKind,
+  isBossKind,
+  isClashBossKind,
 } from './types';
 import { GameAudio } from './audio';
 import { GamepadManager } from './gamepad';
-import { loadProgress, saveProgress, quitDesktopApp, toggleAppFullscreen } from './platform';
+import {
+  loadBodyControlSetting,
+  loadProgress,
+  quitDesktopApp,
+  saveBodyControlSetting,
+  saveProgress,
+  toggleAppFullscreen,
+} from './platform';
 import { buildTownWorld, DestructionFeedback, TownWorld } from './world';
 import {
   animateCharacterModel,
@@ -33,6 +43,32 @@ import {
   setSharedSunDirection,
   updateSharedModelShaderTime,
 } from './models';
+import {
+  animateGiantMonster,
+  createGiantMathMonster,
+  createGiantWordMonster,
+} from './giantMonsters';
+import {
+  ClashActionResult,
+  ClashBossKind,
+  ClashQteState,
+  answerMathClash,
+  backspaceWordSlot,
+  clearWordSlots,
+  createClashQteState,
+  pickWordLetterByChar,
+  pickWordTile,
+  removeWordSlot,
+  tickClashQte,
+} from './clashQte';
+import {
+  GiantClashBossKind,
+  createGiantSpawnerState,
+  scheduleNextGiantSpawn,
+  tickGiantSpawner,
+} from './giantSpawner';
+import { BodyControlCommand, buildSyntheticPose } from './bodyControlLogic';
+import { BodyCameraTracker } from './bodyTracker';
 import { MultiplayerLink } from './multiplayer';
 import { TouchControls } from './touchControls';
 import { GameUI } from './ui';
@@ -217,38 +253,72 @@ class PowerFriendsGame {
   private netSendAccum = 0;
   private simAccum = 0;
   private ready = false;
+  private isSoftwareGl = false;
+
+  // Mega Zord Strength Lock QTE State (Math Monster & Word Monster)
+  private activeClash: ClashQteState | null = null;
+  private clashBoss: EnemyUnit | null = null;
+  private clashResolveTimer = 0;
+  private clashSparkAccum = 0;
+  private lastWordUsed = '';
+  private giantSpawner = createGiantSpawnerState();
+
+  // Mega Zord Camera Body Control State
+  private bodyTracker = new BodyCameraTracker();
+  private bodyControlEnabled = loadBodyControlSetting();
+  private lastBodyCommand: BodyControlCommand | null = null;
+  private giantPunchSide: 'left' | 'right' = 'right';
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
   }
 
   public async init(): Promise<void> {
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.isSoftwareGl = (() => {
+      const probe = document.createElement('canvas').getContext('webgl2');
+      if (!probe) return true;
+      const ext = probe.getExtension('WEBGL_debug_renderer_info');
+      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
+      const gpu = String(probe.getParameter(param) ?? '');
+      probe.getExtension('WEBGL_lose_context')?.loseContext();
+      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    })();
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas,
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.96;
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.toneMappingExposure = 1.02;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x5ec0ff);
-    this.scene.fog = new THREE.Fog(0xaedcff, 108, 285);
+    this.scene.background = new THREE.Color(0x52bcff);
+    this.scene.fog = new THREE.Fog(0xbce8ff, 114, 290);
+
+    // Upgraded Studio IBL reflections via RoomEnvironment for gleaming mechs, Mega Zord, and Giant Monsters
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
 
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
     this.camera1 = new THREE.PerspectiveCamera(58, aspect, 0.2, 360);
     this.camera2 = new THREE.PerspectiveCamera(58, aspect * 0.5, 0.2, 360);
 
-    // Stylized comic-book lighting: cool sky/indigo fill + 3/4 golden afternoon key sun + crisp rim/bounce
+    // Overhauled luminous comic-hero lighting: crisp sky fill + golden key sun + cool azure rim
     setSharedSunDirection(SUN_OFFSET);
-    const hemi = new THREE.HemisphereLight(0x9bd8ff, 0x263768, 0.74);
+    const hemi = new THREE.HemisphereLight(0xa8e2ff, 0x2b3e74, 0.86);
     this.scene.add(hemi);
 
-    this.sunLight = new THREE.DirectionalLight(0xffe4b0, 2.52);
+    this.sunLight = new THREE.DirectionalLight(0xffe8ba, 2.68);
     this.sunLight.position.set(SUN_OFFSET.x, SUN_OFFSET.y, SUN_OFFSET.z + 24);
     this.sunLight.target.position.set(0, 0, 24);
-    this.sunLight.castShadow = true;
+    this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.bias = -0.00025;
     this.sunLight.shadow.normalBias = 0.018;
@@ -394,6 +464,12 @@ class PowerFriendsGame {
         this.syncTouchGamepad();
         this.syncUi();
       },
+      onToggleBodyControl: () => this.setBodyControlEnabled(!this.bodyControlEnabled),
+      onRecalibrateBodyControl: () => {
+        this.bodyTracker.recalibrate();
+        this.showToast('BODY POSE RECALIBRATING — STAND FACING CAMERA!');
+        this.syncUi();
+      },
       onToggleFullscreen: () => toggleAppFullscreen(),
       onQuitApp: () => quitDesktopApp(),
       onSwitchCat: (id) => this.switchCat(id, 1),
@@ -410,7 +486,12 @@ class PowerFriendsGame {
       onCreateOffer: () => this.net.createHostOffer(),
       onAcceptOffer: (code) => this.net.acceptOfferCreateAnswer(code),
       onCompleteHost: (code) => this.net.completeHostConnection(code),
+      onClashMathAnswer: (choice) => this.handleMathAnswer(choice),
+      onClashWordTile: (tileId) => this.handleWordTilePick(tileId),
+      onClashWordRemoveSlot: (slotIndex) => this.handleWordSlotRemove(slotIndex),
+      onClashWordClear: () => this.handleWordClear(),
     });
+    this.bodyTracker.attachPreviewCanvas(this.ui.getBodyPreviewCanvas());
 
     this.touch = new TouchControls(uiRoot, {
       onAttack: () => {
@@ -440,9 +521,43 @@ class PowerFriendsGame {
     this.bindEvents();
     this.exposeWindowGame();
     this.ready = true;
-    this.syncUi();
 
-    requestAnimationFrame((t) => this.loop(t));
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1') {
+      this.startGame('solo');
+    } else {
+      this.syncUi();
+    }
+
+    this.scheduleNextFrame();
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (typeof gl.fenceSync !== 'function') {
+      window.setTimeout(cb, 80);
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
+      if (state === gl.UNSIGNALED) {
+        window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        window.setTimeout(cb, 80);
+      }
+    };
+    window.setTimeout(poll, 5);
+  }
+
+  private scheduleNextFrame(): void {
+    if (this.isSoftwareGl) {
+      this.afterDraw(() => this.loop(performance.now()));
+    } else {
+      requestAnimationFrame((t) => this.loop(t));
+    }
   }
 
   private setupSquadAndGiant(): void {
@@ -733,6 +848,7 @@ class PowerFriendsGame {
         maxHp: 75,
         hitFlash: 0,
         attackCooldown: 1.0 + Math.random(),
+        lockCooldown: 0,
         animTime: Math.random() * 4,
         alive: true,
       };
@@ -750,13 +866,14 @@ class PowerFriendsGame {
 
     // Mega Rat Bosses!
     const bossCoords: [number, number, number][] = [
-      [14, 0, -48],
+      [14, 0, -56],
       [0, 0, 82],
     ];
     for (const [x, y, z] of bossCoords) {
       const boss: EnemyUnit = {
         id: eid++,
         kind: 'boss',
+        displayName: 'MEGA RAT BOSS',
         pos: new THREE.Vector3(x, y, z),
         vel: new THREE.Vector3(),
         yaw: 0,
@@ -764,6 +881,7 @@ class PowerFriendsGame {
         maxHp: 420,
         hitFlash: 0,
         attackCooldown: 1.2,
+        lockCooldown: 0,
         animTime: 0,
         alive: true,
       };
@@ -778,6 +896,135 @@ class PowerFriendsGame {
       this.scene.add(bShadow);
       this.enemyShadows.set(boss.id, bShadow);
     }
+
+    // Pre-build GIANT MATH MONSTER & GIANT WORD MONSTER inactive; they spawn randomly one at a time!
+    const mathBoss: EnemyUnit = {
+      id: eid++,
+      kind: 'math_boss',
+      displayName: 'GIANT MATH MONSTER',
+      pos: new THREE.Vector3(-16, 0, -24),
+      vel: new THREE.Vector3(),
+      yaw: 0.35,
+      hp: 600,
+      maxHp: 600,
+      hitFlash: 0,
+      attackCooldown: 1.4,
+      lockCooldown: 0,
+      clashAnimAction: 'idle',
+      clashAnimTimer: 0,
+      animTime: 0,
+      alive: false,
+    };
+    this.enemies.push(mathBoss);
+    const mathMesh = createGiantMathMonster();
+    mathMesh.position.copy(mathBoss.pos);
+    mathMesh.rotation.y = mathBoss.yaw;
+    mathMesh.visible = false;
+    this.scene.add(mathMesh);
+    this.enemyMeshes.set(mathBoss.id, mathMesh);
+    const mathShadow = createContactShadowMesh(3.4, 3.4);
+    mathShadow.position.set(mathBoss.pos.x, 0.03, mathBoss.pos.z);
+    mathShadow.visible = false;
+    this.scene.add(mathShadow);
+    this.enemyShadows.set(mathBoss.id, mathShadow);
+
+    const wordBoss: EnemyUnit = {
+      id: eid++,
+      kind: 'word_boss',
+      displayName: 'GIANT WORD MONSTER',
+      pos: new THREE.Vector3(16, 0, -24),
+      vel: new THREE.Vector3(),
+      yaw: -0.35,
+      hp: 600,
+      maxHp: 600,
+      hitFlash: 0,
+      attackCooldown: 1.4,
+      lockCooldown: 0,
+      clashAnimAction: 'idle',
+      clashAnimTimer: 0,
+      animTime: 1.2,
+      alive: false,
+    };
+    this.enemies.push(wordBoss);
+    const wordMesh = createGiantWordMonster();
+    wordMesh.position.copy(wordBoss.pos);
+    wordMesh.rotation.y = wordBoss.yaw;
+    wordMesh.visible = false;
+    this.scene.add(wordMesh);
+    this.enemyMeshes.set(wordBoss.id, wordMesh);
+    const wordShadow = createContactShadowMesh(3.4, 3.4);
+    wordShadow.position.set(wordBoss.pos.x, 0.03, wordBoss.pos.z);
+    wordShadow.visible = false;
+    this.scene.add(wordShadow);
+    this.enemyShadows.set(wordBoss.id, wordShadow);
+
+    this.giantSpawner = createGiantSpawnerState();
+  }
+
+  private spawnGiantClashBoss(
+    kind: GiantClashBossKind,
+    x: number,
+    z: number,
+    yaw: number,
+    locationLabel?: string
+  ): EnemyUnit | null {
+    // Hard invariant: Math Monster and Word Monster NEVER appear together
+    for (const other of this.enemies) {
+      if (isClashBossKind(other.kind) && other.kind !== kind && other.alive) {
+        other.alive = false;
+        const om = this.enemyMeshes.get(other.id);
+        if (om) om.visible = false;
+        const os = this.enemyShadows.get(other.id);
+        if (os) os.visible = false;
+      }
+    }
+
+    const boss = this.enemies.find((e) => e.kind === kind);
+    if (!boss) return null;
+
+    const floorY = this.world.getFloorHeightAt(x, z, 0);
+    boss.pos.set(x, floorY, z);
+    this.world.resolveHorizontalCollision(boss.pos, 3.2, 10.5, true);
+    boss.pos.y = this.world.getFloorHeightAt(boss.pos.x, boss.pos.z, 0);
+    boss.vel.set(0, 0, 0);
+    boss.yaw = yaw;
+    boss.hp = boss.maxHp;
+    boss.hitFlash = 0;
+    boss.attackCooldown = 1.6;
+    boss.lockCooldown = 0;
+    boss.clashAnimAction = 'idle';
+    boss.clashAnimTimer = 0;
+    boss.alive = true;
+
+    const mesh = this.enemyMeshes.get(boss.id);
+    if (mesh) {
+      mesh.position.copy(boss.pos);
+      mesh.rotation.y = boss.yaw;
+      mesh.visible = true;
+    }
+    const shadow = this.enemyShadows.get(boss.id);
+    if (shadow) {
+      shadow.position.set(boss.pos.x, boss.pos.y + 0.03, boss.pos.z);
+      shadow.visible = true;
+    }
+
+    const accentColor = kind === 'math_boss' ? 0xa8ff3e : 0xff9f1c;
+    const accentHex = kind === 'math_boss' ? '#a8ff3e' : '#ff9f1c';
+    const burstCenter = boss.pos.clone().add(new THREE.Vector3(0, 4.5, 0));
+    this.audio.play('mech_summon', 0.92);
+    this.vfx.spawnImpactBurst(burstCenter, accentColor, 32, 2.4);
+    this.vfx.spawnGiantStomp(boss.pos, 1.75);
+    this.vfx.spawnComicCallout(
+      boss.pos.clone().add(new THREE.Vector3(0, 10.6, 0)),
+      kind === 'math_boss' ? 'MATH MONSTER!' : 'WORD MONSTER!',
+      accentHex,
+      1.65
+    );
+    this.triggerActionFlash(burstCenter, accentColor, 40, 0.32);
+    this.cameraShake = Math.max(this.cameraShake, 0.5);
+    const where = locationLabel ? ` NEAR ${locationLabel}` : '';
+    this.showToast(`${boss.displayName} APPEARED${where}! UNITE MEGA ZORD [G]!`);
+    return boss;
   }
 
   private setupTitlePerches(): void {
@@ -815,6 +1062,18 @@ class PowerFriendsGame {
     this.giantSequence = 'none';
     this.giantGroup.visible = false;
     this.giantShadow.visible = false;
+
+    // Ensure Giant Math & Word Monsters start hidden and spawn randomly one at a time
+    for (const e of this.enemies) {
+      if (isClashBossKind(e.kind)) {
+        e.alive = false;
+        const m = this.enemyMeshes.get(e.id);
+        if (m) m.visible = false;
+        const s = this.enemyShadows.get(e.id);
+        if (s) s.visible = false;
+      }
+    }
+    this.giantSpawner = createGiantSpawnerState();
 
     const startOffsets: Record<CatId, [number, number]> = {
       red: [0, 24.0],
@@ -862,6 +1121,10 @@ class PowerFriendsGame {
     this.showToast(mode === 'split' ? '2-PLAYER SPLIT-SCREEN' : 'POWER FRIENDS, GO!');
     this.syncTouchGamepad();
     this.syncUi();
+    // Snap follow camera immediately so the title diorama never lingers for a frame
+    const p1Start = this.cats.get(this.p1Cat)!;
+    this.positionFollowCamera(this.camera1, p1Start.pos, this.cam1Yaw, this.cam1Pitch, 7.0, 1.4);
+    if (!this.isSoftwareGl) this.renderFrame();
   }
 
   private resetWorldAndEntities(): void {
@@ -900,6 +1163,9 @@ class PowerFriendsGame {
     this.cam2Pitch = 0.28;
     this.remoteCatId = null;
     this.lastRemoteAttackSeq = -1;
+    this.activeClash = null;
+    this.clashBoss = null;
+    this.clashResolveTimer = 0;
 
     for (const pm of this.projMeshes) {
       this.scene.remove(pm);
@@ -921,12 +1187,44 @@ class PowerFriendsGame {
     this.startGame(this.mode);
   }
 
+  private setBodyControlEnabled(enabled: boolean): void {
+    this.bodyControlEnabled = enabled;
+    saveBodyControlSetting(enabled);
+    this.syncBodyCameraLifecycle();
+    if (this.screen === 'playing') {
+      this.showToast(
+        enabled
+          ? this.giantActive
+            ? 'MEGA ZORD BODY CAMERA CONTROL ON!'
+            : 'BODY CAMERA CONTROL READY — UNITE MEGA ZORD WITH [G]!'
+          : 'MEGA ZORD BODY CAMERA CONTROL OFF'
+      );
+    }
+    this.syncUi();
+  }
+
+  private syncBodyCameraLifecycle(): void {
+    const shouldRun =
+      this.bodyControlEnabled &&
+      this.screen === 'playing' &&
+      (this.giantActive || this.giantSequence === 'combining');
+    if (shouldRun) {
+      if (!this.bodyTracker.isRunning()) {
+        void this.bodyTracker.start();
+      }
+    } else if (this.bodyTracker.isRunning()) {
+      this.bodyTracker.stop();
+      this.lastBodyCommand = null;
+    }
+  }
+
   private returnToMainMenu(): void {
     this.net.closeRtc();
     this.paused = false;
     this.victory = false;
     this.resetWorldAndEntities();
     this.screen = 'title';
+    this.syncBodyCameraLifecycle();
     this.syncTouchGamepad();
     this.syncUi();
   }
@@ -1122,18 +1420,25 @@ class PowerFriendsGame {
   }
 
   public toggleGiantRobot(): void {
-    if (this.screen !== 'playing') return;
+    if (this.screen !== 'playing' || this.activeClash) return;
     if (this.giantSequence === 'combining' || this.giantSequence === 'breaking') return;
 
     if (this.giantSequence === 'active') {
       this.startBreakApartSequence();
     } else {
-      const readyCount = this.getMechsReadyCount();
-      if (readyCount < 5) {
-        this.audio.play('ui');
-        this.showToast(`ALL 5 CATS MUST BE MORPHED & IN ANIMAL MECHS! (${readyCount}/5 READY)`);
-        this.syncUi();
-        return;
+      // Automatically rally all 5 cats into their Animal Mechs and unite into the Mega Zord!
+      if (this.getMechsReadyCount() < 5) {
+        const p1 = this.cats.get(this.p1Cat)!;
+        CAT_ORDER.forEach((id, idx) => {
+          const c = this.cats.get(id)!;
+          if (c.form !== 'mech') {
+            c.form = 'mech';
+            c.morphFlash = 0.45;
+            const ang = (idx / 5) * Math.PI * 2;
+            c.pos.set(p1.pos.x + Math.sin(ang) * 7.5, 0, p1.pos.z + Math.cos(ang) * 7.5);
+            c.pos.y = this.world.getFloorHeightAt(c.pos.x, c.pos.z, 2.0);
+          }
+        });
       }
       this.startCombineSequence(false);
     }
@@ -1191,6 +1496,7 @@ class PowerFriendsGame {
     this.cameraShake = 0.72;
     this.vfx.spawnComicCallout(this.giantPos.clone().add(new THREE.Vector3(0, 5.2, 0)), 'FORM TITAN!', '#ffd83b', 1.55);
     this.showToast('ALL 5 ANIMAL MECHS LAUNCHING INTO FORMATION!');
+    this.syncBodyCameraLifecycle();
   }
 
   private startBreakApartSequence(): void {
@@ -1207,6 +1513,7 @@ class PowerFriendsGame {
     this.laserChargeTimer = 0;
     this.giantShieldMesh.visible = false;
     this.giantShieldTimer = 0;
+    this.syncBodyCameraLifecycle();
 
     // Frame the front-quarter of the Giant Robot for the dramatic core overload & 5-way rocket split!
     this.cam1Yaw = this.giantYaw - 0.45;
@@ -1457,10 +1764,13 @@ class PowerFriendsGame {
         this.giantSequence = 'active';
         this.giantActive = true;
         this.showToast(
-          this.mode === 'split'
-            ? 'POWER TITAN UNITED! UNIFIED CO-OP MODE!'
-            : 'POWER TITAN COMBINED!'
+          this.bodyControlEnabled
+            ? 'MEGA ZORD UNITED — CAMERA BODY PILOT ACTIVE!'
+            : this.mode === 'split'
+              ? 'POWER TITAN UNITED! UNIFIED CO-OP MODE!'
+              : 'POWER TITAN COMBINED!'
         );
+        this.syncBodyCameraLifecycle();
         this.syncTouchGamepad();
         this.syncUi();
       }
@@ -1646,23 +1956,31 @@ class PowerFriendsGame {
     this.world.applyDestructionBeam(this.giantPos, fwd, 68, 4.2, 220, this.getDestructionFeedback());
   }
 
-  private triggerGiantPunch(): void {
+  private triggerGiantPunch(side: 'left' | 'right' = 'right'): void {
     if (!this.giantActive || this.giantPunchCooldown > 0) return;
+    this.giantPunchSide = side;
     this.giantPunchTimer = 0.42;
-    this.giantPunchCooldown = 0.65;
+    this.giantPunchCooldown = 0.56;
     this.audio.play('attack_slash');
     this.cameraShake = Math.max(this.cameraShake, 0.72);
 
     const fwd = new THREE.Vector3(Math.sin(this.giantYaw), 0, Math.cos(this.giantYaw));
-    const strikeCenter = this.giantPos.clone().addScaledVector(fwd, 6.2);
+    const right = new THREE.Vector3(Math.cos(this.giantYaw), 0, -Math.sin(this.giantYaw));
+    const sideOff = side === 'left' ? 1.4 : -1.4;
+    const strikeCenter = this.giantPos.clone().addScaledVector(fwd, 6.2).addScaledVector(right, sideOff);
     this.vfx.spawnGiantPunchTrail(this.giantPos, this.giantYaw, 1.05);
-    this.vfx.spawnImpactBurst(strikeCenter.clone().add(new THREE.Vector3(0, 3.0, 0)), 0xffd83b, 18, 1.95);
-    this.vfx.spawnComicCallout(strikeCenter.clone().add(new THREE.Vector3(0, 5.2, 0)), 'TITAN PUNCH!', '#ff5a36', 1.48);
+    this.vfx.spawnImpactBurst(strikeCenter.clone().add(new THREE.Vector3(0, 3.0, 0)), side === 'left' ? 0xf0649e : 0xffd83b, 18, 1.95);
+    this.vfx.spawnComicCallout(
+      strikeCenter.clone().add(new THREE.Vector3(0, 5.2, 0)),
+      side === 'left' ? 'LEFT TITAN PUNCH!' : 'TITAN PUNCH!',
+      '#ff5a36',
+      1.48
+    );
     this.triggerActionFlash(strikeCenter, 0xff7b29, 80, 0.32);
 
     for (const e of this.enemies) {
       if (!e.alive) continue;
-      if (e.pos.distanceTo(strikeCenter) < 8.5) {
+      if (e.pos.distanceTo(strikeCenter) < 8.8) {
         this.damageEnemy(e, 145, fwd);
       }
     }
@@ -1756,7 +2074,7 @@ class PowerFriendsGame {
     for (const e of this.enemies) {
       if (!e.alive) continue;
       const dist = e.pos.distanceTo(cat.pos);
-      if (dist <= range + (e.kind === 'boss' ? 2.5 : 0.5)) {
+      if (dist <= range + (isBossKind(e.kind) ? 2.5 : 0.5)) {
         const dir = e.pos.clone().sub(cat.pos).setY(0).normalize();
         if (dir.dot(fwd) > 0.1 || dist < 2.2) {
           this.damageEnemy(e, power, fwd);
@@ -1806,17 +2124,286 @@ class PowerFriendsGame {
     this.projectiles.push({ pos: pos.clone(), vel, color, damage, radius, life: isMissile ? 2.4 : 1.8, fromEnemy, fromBoss, isMissile });
   }
 
-  private damageEnemy(e: EnemyUnit, dmg: number, knockDir: THREE.Vector3): void {
+  private startClashLock(boss: EnemyUnit): boolean {
+    if (!this.giantActive || this.activeClash || !boss.alive || !isClashBossKind(boss.kind)) {
+      return false;
+    }
+    const kind: ClashBossKind = boss.kind === 'math_boss' ? 'math' : 'word';
+    const bossName = boss.displayName ?? (kind === 'math' ? 'GIANT MATH MONSTER' : 'GIANT WORD MONSTER');
+
+    // Lock Mega Zord and Giant Monster face-to-face holding each other!
+    const mid = this.giantPos.clone().add(boss.pos).multiplyScalar(0.5);
+    mid.x = THREE.MathUtils.clamp(mid.x, -this.world.bounds + 14, this.world.bounds - 14);
+    mid.z = THREE.MathUtils.clamp(mid.z, -this.world.bounds + 14, this.world.bounds - 14);
+    const dir = boss.pos.clone().sub(this.giantPos).setY(0);
+    if (dir.lengthSq() < 0.01) dir.set(0, 0, -1);
+    dir.normalize();
+
+    const lockHalfDist = 3.15;
+    this.giantPos.set(mid.x - dir.x * lockHalfDist, 0, mid.z - dir.z * lockHalfDist);
+    this.giantPos.y = this.world.getFloorHeightAt(this.giantPos.x, this.giantPos.z, 0.5);
+    this.giantVel.set(0, 0, 0);
+    this.giantYaw = Math.atan2(dir.x, dir.z);
+
+    boss.pos.set(mid.x + dir.x * lockHalfDist, 0, mid.z + dir.z * lockHalfDist);
+    boss.pos.y = this.world.getFloorHeightAt(boss.pos.x, boss.pos.z, 0.5);
+    boss.vel.set(0, 0, 0);
+    boss.yaw = Math.atan2(-dir.x, -dir.z);
+    boss.clashAnimAction = 'clash_lock';
+
+    // Clear enemy projectiles during the clash lock
+    for (const pm of this.projMeshes) this.scene.remove(pm);
+    this.projMeshes = [];
+    this.projectiles = [];
+    this.laserTimer = 0;
+    this.laserChargeTimer = 0;
+    this.laserBeamMesh.visible = false;
+    this.laserChargeOrb.visible = false;
+
+    this.activeClash = createClashQteState(kind, boss.id, bossName, Math.random, this.lastWordUsed);
+    if (this.activeClash.word) {
+      this.lastWordUsed = this.activeClash.word.word;
+    }
+    this.clashBoss = boss;
+    this.clashResolveTimer = 0;
+    this.clashSparkAccum = 0;
+
+    this.audio.play('combine', 0.85);
+    this.audio.play('hit', 0.9);
+    this.cameraShake = 0.95;
+    const clashPoint = mid.clone().add(new THREE.Vector3(0, 5.2, 0));
+    this.vfx.spawnImpactBurst(clashPoint, 0xffd83b, 22, 2.0);
+    this.vfx.spawnComicCallout(clashPoint.clone().add(new THREE.Vector3(0, 2.8, 0)), 'STRENGTH LOCK!', '#ffd83b', 1.6);
+    this.triggerActionFlash(clashPoint, 0xffd83b, 95, 0.45);
+
+    // Cut immediately to dramatic kaiju side-profile grapple framing (facing open central park)
+    const desiredCam = this.computeClashCameraPos(mid, dir, 0);
+    this.camera1.position.copy(desiredCam);
+    this.camera1.lookAt(mid.x, mid.y + 4.3, mid.z);
+
+    this.syncUi();
+    return true;
+  }
+
+  private computeClashCameraPos(mid: THREE.Vector3, dir: THREE.Vector3, sway: number): THREE.Vector3 {
+    const side = new THREE.Vector3(-dir.z, 0, dir.x);
+    // Prefer the side facing toward the open center plaza (0,0,0) so buildings/trees stay behind the giants
+    if (side.x * -mid.x + side.z * -mid.z < 0) {
+      side.negate();
+    }
+    return mid
+      .clone()
+      .addScaledVector(side, 18.8)
+      .addScaledVector(dir, sway)
+      .add(new THREE.Vector3(0, 7.4, 0));
+  }
+
+  private applyMegaZordDamage(dmg: number): void {
+    this.giantHp = Math.max(0, this.giantHp - dmg);
+    this.cameraShake = Math.max(this.cameraShake, dmg >= 100 ? 1.35 : 0.72);
+    this.audio.play(dmg >= 100 ? 'explosion' : 'hit', 0.9);
+    const hitPt = this.giantPos.clone().add(new THREE.Vector3(0, 5.6, 0));
+    this.vfx.spawnImpactBurst(hitPt, 0xff3b5c, dmg >= 100 ? 28 : 14, dmg >= 100 ? 2.2 : 1.3);
+    this.vfx.spawnComicCallout(
+      hitPt.clone().add(new THREE.Vector3(0, 2.2, 0)),
+      dmg >= 100 ? `-${dmg} BIG HIT!` : `-${dmg} HP!`,
+      '#ff4d6d',
+      dmg >= 100 ? 1.55 : 1.18
+    );
+
+    if (this.giantHp <= 0) {
+      this.finishClashLock(true);
+      this.lives = Math.max(0, this.lives - 1);
+      if (this.lives <= 0) {
+        this.victory = false;
+        this.screen = 'gameover';
+        this.persistProgress();
+        this.syncTouchGamepad();
+        this.syncUi();
+      } else {
+        this.giantHp = this.giantMaxHp;
+        this.startBreakApartSequence();
+        this.showToast('MEGA ZORD OVERLOADED! REFORM WITH [G]!');
+      }
+    }
+  }
+
+  private handleClashOutcome(res: ClashActionResult): void {
+    if (!this.activeClash || !this.clashBoss) return;
+
+    if (res.outcome === 'wrong') {
+      this.applyMegaZordDamage(res.zordDamage);
+      this.syncUi();
+      return;
+    }
+
+    if (res.outcome === 'win') {
+      const fwd = this.clashBoss.pos.clone().sub(this.giantPos).setY(0).normalize();
+      this.clashBoss.clashAnimAction = 'hurt';
+      this.clashBoss.clashAnimTimer = 0.95;
+      this.audio.play('rescue', 0.9);
+      this.audio.play('explosion', 0.85);
+      this.cameraShake = 1.1;
+      const hitPt = this.clashBoss.pos.clone().add(new THREE.Vector3(0, 5.5, 0));
+      this.vfx.spawnImpactBurst(hitPt, 0xffd83b, 26, 2.2);
+      this.vfx.spawnComicCallout(hitPt.clone().add(new THREE.Vector3(0, 2.5, 0)), 'MEGA STRIKE!', '#78ff9b', 1.65);
+      this.damageEnemy(this.clashBoss, res.bossDamage, fwd, true);
+      this.clashResolveTimer = 0.95;
+      this.syncUi();
+      return;
+    }
+
+    if (res.outcome === 'timeout') {
+      this.clashBoss.clashAnimAction = 'big_hit';
+      this.clashBoss.clashAnimTimer = 1.05;
+      this.applyMegaZordDamage(res.zordDamage);
+      if (this.activeClash) {
+        this.clashResolveTimer = 1.05;
+      }
+      this.syncUi();
+    }
+  }
+
+  private handleMathAnswer(choice: number): void {
+    if (!this.activeClash || this.activeClash.status !== 'active') return;
+    this.audio.unlock();
+    const res = answerMathClash(this.activeClash, choice);
+    this.handleClashOutcome(res);
+  }
+
+  private handleWordTilePick(tileId: number): void {
+    if (!this.activeClash || this.activeClash.status !== 'active') return;
+    this.audio.unlock();
+    this.audio.play('ui', 0.65);
+    const res = pickWordTile(this.activeClash, tileId);
+    this.handleClashOutcome(res);
+    if (res.outcome === 'placed') this.syncUi();
+  }
+
+  private handleWordSlotRemove(slotIndex: number): void {
+    if (!this.activeClash || this.activeClash.status !== 'active') return;
+    this.audio.unlock();
+    this.audio.play('ui', 0.5);
+    removeWordSlot(this.activeClash, slotIndex);
+    this.syncUi();
+  }
+
+  private handleWordClear(): void {
+    if (!this.activeClash || this.activeClash.status !== 'active') return;
+    this.audio.unlock();
+    this.audio.play('ui', 0.5);
+    clearWordSlots(this.activeClash);
+    this.syncUi();
+  }
+
+  private finishClashLock(immediate = false): void {
+    if (this.clashBoss) {
+      const sepDir = this.clashBoss.pos.clone().sub(this.giantPos).setY(0);
+      if (sepDir.lengthSq() < 0.01) sepDir.set(0, 0, -1);
+      sepDir.normalize();
+      if (!immediate && this.clashBoss.alive) {
+        this.clashBoss.pos.addScaledVector(sepDir, 5.5);
+        this.world.resolveHorizontalCollision(this.clashBoss.pos, 2.8, 9.5, true);
+        this.giantPos.addScaledVector(sepDir, -4.5);
+        this.world.resolveHorizontalCollision(this.giantPos, 3.2, 10, true);
+      }
+      this.clashBoss.lockCooldown = 2.8;
+      if (this.clashBoss.clashAnimAction === 'clash_lock') {
+        this.clashBoss.clashAnimAction = 'idle';
+      }
+    }
+    this.activeClash = null;
+    this.clashBoss = null;
+    this.clashResolveTimer = 0;
+    this.syncUi();
+  }
+
+  private stepClashLock(dt: number): void {
+    if (!this.activeClash || !this.clashBoss) return;
+
+    this.giantAnimTime += dt;
+    this.clashBoss.animTime += dt;
+    this.clashSparkAccum += dt;
+
+    // Emit continuous clash energy sparks between locked hands
+    if (this.clashSparkAccum >= 0.14) {
+      this.clashSparkAccum = 0;
+      const mid = this.giantPos.clone().add(this.clashBoss.pos).multiplyScalar(0.5);
+      mid.y += 5.2;
+      this.vfx.spawnImpactBurst(mid, this.activeClash.kind === 'math' ? 0xa8ff3e : 0xffd83b, 6, 1.0);
+    }
+
+    // Keep Mega Zord and Monster locked visually in grapple pose
+    this.giantGroup.position.copy(this.giantPos);
+    this.giantGroup.rotation.y = this.giantYaw;
+    animateCharacterModel(
+      this.giantGroup,
+      'giant',
+      this.giantAnimTime,
+      0,
+      0,
+      true,
+      0,
+      false,
+      undefined,
+      0,
+      'clash_lock'
+    );
+    const bossMesh = this.enemyMeshes.get(this.clashBoss.id);
+    if (bossMesh) {
+      bossMesh.position.copy(this.clashBoss.pos);
+      bossMesh.rotation.y = this.clashBoss.yaw;
+      const action =
+        this.activeClash.status === 'won'
+          ? 'hurt'
+          : this.activeClash.status === 'lost'
+            ? 'big_hit'
+            : 'clash_lock';
+      animateGiantMonster(bossMesh, this.clashBoss.animTime, 0, action, this.activeClash.pushBalance);
+    }
+
+    if (this.activeClash.status === 'active') {
+      const tickRes = tickClashQte(this.activeClash, dt);
+      if (tickRes.outcome === 'timeout') {
+        this.handleClashOutcome(tickRes);
+      }
+    } else {
+      this.clashResolveTimer -= dt;
+      if (this.clashResolveTimer <= 0) {
+        this.finishClashLock(false);
+      }
+    }
+  }
+
+  private damageEnemy(e: EnemyUnit, dmg: number, knockDir: THREE.Vector3, bypassClashShield = false): void {
     if (!e.alive) return;
+
+    // Giant Math Monster & Giant Word Monster require the Mega Zord and trigger Strength Lock QTE on hit!
+    if (isClashBossKind(e.kind) && !bypassClashShield) {
+      if (!this.giantActive) {
+        this.audio.play('ui', 0.8);
+        const shieldPt = e.pos.clone().add(new THREE.Vector3(0, 5.2, 0));
+        this.vfx.spawnImpactBurst(shieldPt, 0x38e8ff, 12, 1.4);
+        this.vfx.spawnComicCallout(shieldPt.clone().add(new THREE.Vector3(0, 2.0, 0)), 'NEED MEGA ZORD!', '#38e8ff', 1.35);
+        this.showToast(`PRESS [G] TO UNITE MEGA ZORD TO FIGHT ${e.displayName ?? 'GIANT MONSTER'}!`);
+        return;
+      }
+      if (!this.activeClash && e.lockCooldown <= 0) {
+        this.startClashLock(e);
+      }
+      return;
+    }
+
+    const isBoss = isBossKind(e.kind);
     e.hp -= dmg;
     e.hitFlash = 0.2;
-    e.vel.addScaledVector(knockDir, e.kind === 'boss' ? 4 : 9);
+    e.vel.addScaledVector(knockDir, isBoss ? 4 : 9);
     this.audio.play('hit');
-    const hitPos = e.pos.clone().add(new THREE.Vector3(0, e.kind === 'boss' ? 3.0 : 1.1, 0));
-    this.vfx.spawnImpactBurst(hitPos, 0xffd83b, 10, e.kind === 'boss' ? 1.5 : 0.9);
-    if ((dmg >= 35 && dmg < 200) || e.kind === 'boss') {
+    const hitPos = e.pos.clone().add(new THREE.Vector3(0, isBoss ? 4.2 : 1.1, 0));
+    this.vfx.spawnImpactBurst(hitPos, 0xffd83b, 10, isBoss ? 1.6 : 0.9);
+    if ((dmg >= 35 && dmg < 200) || isBoss) {
       const words = ['POW!', 'BAM!', 'SMASH!', 'WHAM!'];
-      this.vfx.spawnComicCallout(hitPos, words[e.id % words.length], '#ff5a36', e.kind === 'boss' ? 1.2 : 0.88);
+      this.vfx.spawnComicCallout(hitPos, words[e.id % words.length], '#ff5a36', isBoss ? 1.25 : 0.88);
     }
     this.triggerActionFlash(hitPos, 0xffd83b, 32, 0.18);
 
@@ -1827,25 +2414,28 @@ class PowerFriendsGame {
       const es = this.enemyShadows.get(e.id);
       if (es) es.visible = false;
       this.enemiesDefeated++;
-      const pts = e.kind === 'boss' ? 500 : 100;
+      const pts = isClashBossKind(e.kind) ? 1000 : isBoss ? 500 : 100;
       this.score += pts;
       this.audio.play('explosion');
       this.vfx.spawnImpactBurst(
-        e.pos.clone().add(new THREE.Vector3(0, e.kind === 'boss' ? 3.5 : 1.4, 0)),
+        e.pos.clone().add(new THREE.Vector3(0, isBoss ? 4.2 : 1.4, 0)),
         0xff6622,
-        e.kind === 'boss' ? 28 : 18,
-        e.kind === 'boss' ? 2.2 : 1.2
+        isBoss ? 32 : 18,
+        isBoss ? 2.4 : 1.2
       );
-      if (e.kind === 'boss' || dmg < 200) {
+      if (isBoss || dmg < 200) {
         this.vfx.spawnComicCallout(
-          e.pos.clone().add(new THREE.Vector3(0, e.kind === 'boss' ? 5.0 : 2.2, 0)),
-          e.kind === 'boss' ? 'MEGA KO!' : 'BOOM!',
+          e.pos.clone().add(new THREE.Vector3(0, isBoss ? 5.6 : 2.2, 0)),
+          isBoss ? 'MEGA KO!' : 'BOOM!',
           '#ffd83b',
-          e.kind === 'boss' ? 1.45 : 0.95
+          isBoss ? 1.55 : 0.95
         );
       }
-      if (e.kind === 'boss') {
-        this.showToast('MEGA RAT BOSS DEFEATED! +500');
+      if (isClashBossKind(e.kind)) {
+        scheduleNextGiantSpawn(this.giantSpawner, e.kind);
+      }
+      if (isBoss) {
+        this.showToast(`${e.displayName ?? 'MEGA RAT BOSS'} DEFEATED! +${pts}`);
       }
       this.checkVictory();
     }
@@ -1857,8 +2447,16 @@ class PowerFriendsGame {
   }
 
   private checkVictory(): void {
-    const allBossesDown = this.enemies.filter((e) => e.kind === 'boss').every((b) => !b.alive);
-    if (this.rescuedCount >= this.citizens.length && allBossesDown) {
+    const allRatBossesDown = this.enemies.filter((e) => e.kind === 'boss').every((b) => !b.alive);
+    const hasActiveClashBoss = this.enemies.some((e) => e.alive && isClashBossKind(e.kind));
+    const totalClashDefeated =
+      this.giantSpawner.defeatedKinds.math_boss + this.giantSpawner.defeatedKinds.word_boss;
+    if (this.rescuedCount >= this.citizens.length && allRatBossesDown && !hasActiveClashBoss) {
+      if (totalClashDefeated === 0) {
+        // Trigger one final random Giant Monster showdown before victory!
+        this.giantSpawner.nextSpawnTimer = Math.min(this.giantSpawner.nextSpawnTimer, 1.5);
+        return;
+      }
       this.victory = true;
       this.screen = 'gameover';
       this.persistProgress();
@@ -1872,7 +2470,7 @@ class PowerFriendsGame {
     saveProgress({
       bestScore: this.bestScore,
       totalRescued: this.rescuedCount,
-      totalBossesDefeated: this.enemies.filter((e) => e.kind === 'boss' && !e.alive).length,
+      totalBossesDefeated: this.enemies.filter((e) => isBossKind(e.kind) && !e.alive).length,
     });
   }
 
@@ -1915,9 +2513,39 @@ class PowerFriendsGame {
         return;
       }
 
+      if (this.screen === 'title' && (code === 'Enter' || code === 'Space')) {
+        e.preventDefault();
+        this.startGame('solo');
+        return;
+      }
+
       if (this.screen !== 'playing' || this.paused) return;
 
       this.audio.unlock();
+
+      // Dedicated Strength Lock QTE keyboard controls (blocks normal movement/break-apart keys!)
+      if (this.activeClash && this.activeClash.status === 'active') {
+        if (this.activeClash.kind === 'math' && this.activeClash.math) {
+          const digitMatch = code.match(/^Digit([1-4])$/);
+          if (digitMatch) {
+            const idx = Number(digitMatch[1]) - 1;
+            const choice = this.activeClash.math.choices[idx];
+            if (choice !== undefined) this.handleMathAnswer(choice);
+          }
+        } else if (this.activeClash.kind === 'word') {
+          if (code === 'Backspace') {
+            e.preventDefault();
+            backspaceWordSlot(this.activeClash);
+            this.syncUi();
+          } else if (code.startsWith('Key') && code.length === 4) {
+            const ch = code[3];
+            const res = pickWordLetterByChar(this.activeClash, ch);
+            this.handleClashOutcome(res);
+            if (res.outcome === 'placed') this.syncUi();
+          }
+        }
+        return;
+      }
 
       // P1 triggers
       if (code === 'KeyM') this.morphToggle(1);
@@ -2096,7 +2724,7 @@ class PowerFriendsGame {
     }
     this.renderFrame();
 
-    requestAnimationFrame((t) => this.loop(t));
+    this.scheduleNextFrame();
   }
 
   private processGamepadActions(dt: number): void {
@@ -2197,15 +2825,16 @@ class PowerFriendsGame {
         // Cat <-> Enemy solid body
         for (const e of this.enemies) {
           if (!e.alive) continue;
-          const rE = e.kind === 'boss' ? 2.2 : 0.65;
+          const rE = isBossKind(e.kind) ? 2.4 : 0.65;
           pushApart(a.pos, rA, e.pos, rE, 0.55, 0.45);
         }
       }
     } else if (this.giantActive) {
-      // Giant Robot <-> Enemy solid separation
+      // Giant Robot <-> Enemy solid separation (skip active Strength Lock partner)
       for (const e of this.enemies) {
         if (!e.alive) continue;
-        const rE = e.kind === 'boss' ? 2.4 : 0.75;
+        if (this.activeClash && e.id === this.activeClash.bossId) continue;
+        const rE = isBossKind(e.kind) ? 2.5 : 0.75;
         pushApart(this.giantPos, 3.2, e.pos, rE, 0.15, 0.85);
       }
     }
@@ -2214,11 +2843,11 @@ class PowerFriendsGame {
     for (let i = 0; i < this.enemies.length; i++) {
       const a = this.enemies[i];
       if (!a.alive) continue;
-      const rA = a.kind === 'boss' ? 2.2 : 0.65;
+      const rA = isBossKind(a.kind) ? 2.4 : 0.65;
       for (let j = i + 1; j < this.enemies.length; j++) {
         const b = this.enemies[j];
         if (!b.alive) continue;
-        const rB = b.kind === 'boss' ? 2.2 : 0.65;
+        const rB = isBossKind(b.kind) ? 2.4 : 0.65;
         pushApart(a.pos, rA, b.pos, rB, 0.5, 0.5);
       }
     }
@@ -2262,6 +2891,14 @@ class PowerFriendsGame {
       if (this.keys.has('KeyL')) this.cam2Yaw -= 2.1 * dt;
     }
 
+    // During active Mega Zord Strength Lock QTE, focus simulation on the grapple & 60s countdown!
+    if (this.activeClash) {
+      this.stepClashLock(dt);
+      this.vfx.update(dt);
+      this.syncUi();
+      return;
+    }
+
     // Update Giant Robot Cinematic, Active Giant Robot, or Individual Cats
     if (this.giantSequence === 'combining' || this.giantSequence === 'breaking') {
       this.stepGiantSequence(dt);
@@ -2275,6 +2912,27 @@ class PowerFriendsGame {
 
     // Update Enemies
     this.stepEnemies(dt);
+    // Random non-simultaneous Giant Math / Word Monster spawner (only during active gameplay)
+    if (this.screen === 'playing') {
+      const hasActiveClashBoss = this.enemies.some((e) => e.alive && isClashBossKind(e.kind));
+      const spawnFocus = this.giantSequence !== 'none' ? this.giantPos : this.cats.get(this.p1Cat)!.pos;
+      const spawnEvt = tickGiantSpawner(
+        this.giantSpawner,
+        dt,
+        hasActiveClashBoss,
+        spawnFocus.x,
+        spawnFocus.z
+      );
+      if (spawnEvt) {
+        this.spawnGiantClashBoss(
+          spawnEvt.kind,
+          spawnEvt.x,
+          spawnEvt.z,
+          spawnEvt.yaw,
+          spawnEvt.locationLabel
+        );
+      }
+    }
     // Resolve Solid Actor-to-Actor Collisions (Players, AI Cats, NPCs, Enemies)
     this.resolveActorCollisions();
     // Update Projectiles & VFX
@@ -2734,14 +3392,48 @@ class PowerFriendsGame {
     const inp = this.readPlayerInput(1);
     const sinY = Math.sin(this.cam1Yaw);
     const cosY = Math.cos(this.cam1Yaw);
-    const worldX = inp.moveX * cosY + inp.moveZ * sinY;
-    const worldZ = -inp.moveX * sinY + inp.moveZ * cosY;
+    let worldX = inp.moveX * cosY + inp.moveZ * sinY;
+    let worldZ = -inp.moveX * sinY + inp.moveZ * cosY;
+    let wantJump = inp.jump;
+
+    // Mega Zord Camera Body Control: map real-time body pose to walking, turning, punches & powers!
+    if (this.bodyControlEnabled && this.giantActive && !this.activeClash) {
+      const bCmd = this.bodyTracker.poll(performance.now(), dt);
+      this.lastBodyCommand = bCmd;
+      if (bCmd.tracking) {
+        // Turn Mega Zord smoothly in the direction the player turns their shoulders/body
+        if (Math.abs(bCmd.turnRate) > 0.01) {
+          this.giantYaw += bCmd.turnRate * 2.15 * dt;
+          // Smoothly glide follow camera behind the turning Mega Zord
+          const desiredCamYaw = this.giantYaw + Math.PI;
+          let camDiff = desiredCamYaw - this.cam1Yaw;
+          while (camDiff > Math.PI) camDiff -= Math.PI * 2;
+          while (camDiff < -Math.PI) camDiff += Math.PI * 2;
+          this.cam1Yaw += camDiff * Math.min(1, 3.8 * dt);
+        }
+
+        // Fake-walk / march in place drives forward locomotion along Mega Zord facing direction
+        if (bCmd.walkSpeed > 0.05 && Math.hypot(worldX, worldZ) < 0.1) {
+          worldX = Math.sin(this.giantYaw) * bCmd.walkSpeed;
+          worldZ = Math.cos(this.giantYaw) * bCmd.walkSpeed;
+        }
+
+        // Gesture-triggered Mega Zord powers
+        if (bCmd.punchSide) this.triggerGiantPunch(bCmd.punchSide);
+        if (bCmd.fireLaser) this.fireGiantLaser();
+        if (bCmd.fireMissiles) this.fireGiantMissiles();
+        if (bCmd.triggerShield) this.triggerGiantShield();
+        if (bCmd.triggerJump) wantJump = true;
+      }
+    } else {
+      this.lastBodyCommand = null;
+    }
 
     const speed = 22;
     this.giantVel.x = THREE.MathUtils.lerp(this.giantVel.x, worldX * speed, 8 * dt);
     this.giantVel.z = THREE.MathUtils.lerp(this.giantVel.z, worldZ * speed, 8 * dt);
 
-    if (Math.hypot(worldX, worldZ) > 0.15) {
+    if (Math.hypot(inp.moveX, inp.moveZ) > 0.15) {
       const targetYaw = Math.atan2(worldX, worldZ);
       let diff = targetYaw - this.giantYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
@@ -2774,7 +3466,7 @@ class PowerFriendsGame {
         }
         this.world.applyDestructionRadius(this.giantPos, 11.5, 130, undefined, this.getDestructionFeedback());
       }
-      if (inp.jump) {
+      if (wantJump) {
         this.giantVel.y = 18;
         this.audio.play('jump');
         this.vfx.spawnGiantStomp(this.giantPos, 1.15);
@@ -2822,13 +3514,15 @@ class PowerFriendsGame {
       }
       this.giantStepPrevSin = curSin;
     }
-    const giantAction: 'none' | 'punch' | 'laser_charge' | 'laser_fire' =
+    const giantAction: 'none' | 'punch' | 'punch_left' | 'laser_charge' | 'laser_fire' =
       this.laserChargeTimer > 0
         ? 'laser_charge'
         : this.laserTimer > 0
           ? 'laser_fire'
           : this.giantPunchTimer > 0
-            ? 'punch'
+            ? this.giantPunchSide === 'left'
+              ? 'punch_left'
+              : 'punch'
             : 'none';
     const atkAnim = this.giantPunchTimer > 0 ? this.giantPunchTimer : this.laserTimer > 0 ? 0.25 : 0;
     animateCharacterModel(
@@ -2842,7 +3536,9 @@ class PowerFriendsGame {
       false,
       undefined,
       0,
-      giantAction
+      giantAction,
+      0,
+      this.lastBodyCommand?.mirrorPose
     );
   }
 
@@ -2853,14 +3549,22 @@ class PowerFriendsGame {
       e.animTime += dt;
       if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
       if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
+      if (e.lockCooldown > 0) e.lockCooldown = Math.max(0, e.lockCooldown - dt);
+      if (e.clashAnimTimer && e.clashAnimTimer > 0) {
+        e.clashAnimTimer = Math.max(0, e.clashAnimTimer - dt);
+        if (e.clashAnimTimer <= 0) e.clashAnimAction = 'idle';
+      }
 
+      const isBoss = isBossKind(e.kind);
+      const isClashBoss = isClashBossKind(e.kind);
       const toP = target.clone().sub(e.pos);
       toP.y = 0;
       const dist = toP.length();
-      const agroRange = e.kind === 'boss' ? 42 : 24;
-      const spd = e.kind === 'boss' ? 5.8 : 6.4;
+      const agroRange = isClashBoss ? 52 : isBoss ? 42 : 24;
+      const spd = isClashBoss ? 6.6 : isBoss ? 5.8 : 6.4;
+      const stopDist = isClashBoss && this.giantActive ? 3.5 : isBoss ? 5.2 : 2.1;
 
-      if (dist < agroRange && dist > (e.kind === 'boss' ? 5.2 : 2.1)) {
+      if (dist < agroRange && dist > stopDist) {
         toP.normalize();
         e.vel.x = THREE.MathUtils.lerp(e.vel.x, toP.x * spd, 5 * dt);
         e.vel.z = THREE.MathUtils.lerp(e.vel.z, toP.z * spd, 5 * dt);
@@ -2870,31 +3574,52 @@ class PowerFriendsGame {
         e.vel.z *= 0.88;
       }
 
-      if (dist < (e.kind === 'boss' ? 28 : 14) && e.attackCooldown <= 0) {
-        e.attackCooldown = e.kind === 'boss' ? 1.8 : 2.2;
+      // Whenever the Mega Zord and Giant Math/Word Monster collide/hit each other, trigger Strength Lock QTE!
+      if (isClashBoss && this.giantActive && !this.activeClash && e.lockCooldown <= 0 && dist < 8.6) {
+        this.startClashLock(e);
+        return;
+      }
+
+      // Standard ranged attacks for grunts & Mega Rat Boss (Math/Word Monsters focus on grappling clashes when Mega Zord is out!)
+      if (!isClashBoss && dist < (isBoss ? 28 : 14) && e.attackCooldown <= 0) {
+        e.attackCooldown = isBoss ? 1.8 : 2.2;
         const dir = target.clone().sub(e.pos).normalize();
-        const origin = e.pos.clone().add(new THREE.Vector3(0, e.kind === 'boss' ? 4.2 : 1.1, 0));
+        const origin = e.pos.clone().add(new THREE.Vector3(0, isBoss ? 4.2 : 1.1, 0));
         this.spawnProjectile(
           origin,
           dir.multiplyScalar(22),
           0xb833ff,
-          e.kind === 'boss' ? 18 : 8,
-          e.kind === 'boss' ? 0.65 : 0.26,
+          isBoss ? 18 : 8,
+          isBoss ? 0.65 : 0.26,
           true,
           false,
-          e.kind === 'boss'
+          isBoss
+        );
+      } else if (isClashBoss && !this.giantActive && dist < 24 && e.attackCooldown <= 0) {
+        // Gentle shockwave orb if player isn't in Mega Zord yet
+        e.attackCooldown = 2.6;
+        const dir = target.clone().sub(e.pos).normalize();
+        const origin = e.pos.clone().add(new THREE.Vector3(0, 5.2, 0));
+        this.spawnProjectile(
+          origin,
+          dir.multiplyScalar(18),
+          e.kind === 'math_boss' ? 0xa8ff3e : 0xff9f1c,
+          12,
+          0.6,
+          true,
+          false,
+          true
         );
       }
 
       e.pos.addScaledVector(e.vel, dt);
       this.world.resolveHorizontalCollision(
         e.pos,
-        e.kind === 'boss' ? 2.1 : 0.6,
-        e.kind === 'boss' ? 7 : 1.8,
-        e.kind === 'boss'
+        isClashBoss ? 2.8 : isBoss ? 2.1 : 0.6,
+        isClashBoss ? 9.5 : isBoss ? 7 : 1.8,
+        isBoss
       );
-      // Bosses smash through street props & cars as they rampage!
-      if (e.kind === 'boss' && Math.hypot(e.vel.x, e.vel.z) > 1.8) {
+      if (isBoss && Math.hypot(e.vel.x, e.vel.z) > 1.8) {
         const moveDir = new THREE.Vector3(e.vel.x, 0, e.vel.z).normalize();
         for (const prop of this.world.props) {
           if (prop.destroyed) continue;
@@ -2910,7 +3635,17 @@ class PowerFriendsGame {
       if (mesh) {
         mesh.position.copy(e.pos);
         mesh.rotation.y = e.yaw;
-        animateCharacterModel(mesh, e.kind, e.animTime, Math.hypot(e.vel.x, e.vel.z) / spd, 0, true);
+        const speedNorm = Math.min(1, Math.hypot(e.vel.x, e.vel.z) / spd);
+        if (isClashBoss) {
+          const act = e.clashAnimTimer && e.clashAnimTimer > 0 && e.clashAnimAction
+            ? e.clashAnimAction
+            : speedNorm > 0.1
+              ? 'walk'
+              : 'idle';
+          animateGiantMonster(mesh, e.animTime, speedNorm, act, 0);
+        } else {
+          animateCharacterModel(mesh, e.kind as 'grunt' | 'boss', e.animTime, speedNorm, 0, true);
+        }
       }
       const es = this.enemyShadows.get(e.id);
       if (es) {
@@ -2999,8 +3734,9 @@ class PowerFriendsGame {
         } else {
           for (const e of this.enemies) {
             if (!e.alive) continue;
-            const center = e.pos.clone().add(new THREE.Vector3(0, e.kind === 'boss' ? 3.5 : 1.0, 0));
-            if (p.pos.distanceTo(center) < (e.kind === 'boss' ? 3.2 : 1.35) + p.radius) {
+            const isBoss = isBossKind(e.kind);
+            const center = e.pos.clone().add(new THREE.Vector3(0, isBoss ? 4.2 : 1.0, 0));
+            if (p.pos.distanceTo(center) < (isBoss ? 3.8 : 1.35) + p.radius) {
               this.damageEnemy(e, p.damage, p.vel.clone().setY(0).normalize());
               remove = true;
               break;
@@ -3194,47 +3930,63 @@ class PowerFriendsGame {
       this.renderer.setScissorTest(false);
     } else {
       if (this.screen === 'playing') {
-        const p1 = this.cats.get(this.p1Cat)!;
-        const isSeq = this.giantSequence !== 'none';
-        let dist1 = p1.form === 'mech' ? 12.2 : 7.0;
-        let h1 = p1.form === 'mech' ? 2.6 : 1.4;
-        if (this.giantSequence === 'combining') {
-          const t = this.giantSeqTimer;
-          if (t < 0.95) {
-            dist1 = 27.5;
-            h1 = 7.6;
-          } else if (t < 2.20) {
-            dist1 = 22.5;
-            h1 = 8.4;
-          } else if (t < 2.82) {
-            dist1 = 23.0;
-            h1 = 6.4;
-          } else {
-            dist1 = 24.5;
-            h1 = 7.4;
+        if (this.activeClash && this.clashBoss) {
+          // Dramatic kaiju side-angle grapple framing in upper viewport (above QTE card!)
+          const mid = this.giantPos.clone().add(this.clashBoss.pos).multiplyScalar(0.5);
+          const dir = this.clashBoss.pos.clone().sub(this.giantPos).setY(0).normalize();
+          const sway = Math.sin(this.elapsedTime * 0.9) * 1.1;
+          const desiredCam = this.computeClashCameraPos(mid, dir, sway);
+          this.camera1.position.lerp(desiredCam, 0.35);
+          if (this.cameraShake > 0.01) {
+            const sh = this.cameraShake * 0.45;
+            this.camera1.position.x += (Math.random() - 0.5) * sh;
+            this.camera1.position.y += (Math.random() - 0.5) * sh;
           }
-        } else if (this.giantSequence === 'breaking') {
-          const t = this.giantSeqTimer;
-          dist1 = t < 0.62 ? 22.5 : 27.0;
-          h1 = t < 0.62 ? 6.8 : 5.4;
-        } else if (this.giantActive) {
-          dist1 = 27.5;
-          h1 = 6.6;
+          // Frame full height of both grappling giants cleanly above the QTE card
+          this.camera1.lookAt(mid.x, mid.y + 4.3, mid.z);
+        } else {
+          const p1 = this.cats.get(this.p1Cat)!;
+          const isSeq = this.giantSequence !== 'none';
+          let dist1 = p1.form === 'mech' ? 12.2 : 7.0;
+          let h1 = p1.form === 'mech' ? 2.6 : 1.4;
+          if (this.giantSequence === 'combining') {
+            const t = this.giantSeqTimer;
+            if (t < 0.95) {
+              dist1 = 27.5;
+              h1 = 7.6;
+            } else if (t < 2.20) {
+              dist1 = 22.5;
+              h1 = 8.4;
+            } else if (t < 2.82) {
+              dist1 = 23.0;
+              h1 = 6.4;
+            } else {
+              dist1 = 24.5;
+              h1 = 7.4;
+            }
+          } else if (this.giantSequence === 'breaking') {
+            const t = this.giantSeqTimer;
+            dist1 = t < 0.62 ? 22.5 : 27.0;
+            h1 = t < 0.62 ? 6.8 : 5.4;
+          } else if (this.giantActive) {
+            dist1 = 27.5;
+            h1 = 6.6;
+          }
+          this.positionFollowCamera(
+            this.camera1,
+            isSeq ? this.giantPos : p1.pos,
+            this.cam1Yaw,
+            this.cam1Pitch,
+            dist1,
+            h1
+          );
         }
-        this.positionFollowCamera(
-          this.camera1,
-          isSeq ? this.giantPos : p1.pos,
-          this.cam1Yaw,
-          this.cam1Pitch,
-          dist1,
-          h1
-        );
       }
       this.camera1.aspect = w / h;
       this.camera1.updateProjectionMatrix();
 
       // Project P2 Gunner Aim Point to screen coordinates in 2P Co-op Giant Robot mode
-      if (this.screen === 'playing' && this.mode === 'split' && this.giantActive) {
+      if (this.screen === 'playing' && this.mode === 'split' && this.giantActive && !this.activeClash) {
         const aimYaw = this.giantYaw + this.gunnerYawOffset;
         const aimPt = this.giantPos
           .clone()
@@ -3248,7 +4000,11 @@ class PowerFriendsGame {
       }
 
       this.renderer.setViewport(0, 0, w, h);
-      this.composer.render();
+      if (this.isSoftwareGl) {
+        this.renderer.render(this.scene, this.camera1);
+      } else {
+        this.composer.render();
+      }
     }
   }
 
@@ -3263,9 +4019,18 @@ class PowerFriendsGame {
       catForms[id] = c.form;
     }
     const focusPos = this.giantSequence !== 'none' ? this.giantPos : p1.pos;
-    const activeBoss = this.enemies.find(
-      (e) => e.kind === 'boss' && e.alive && e.pos.distanceTo(focusPos) <= 55
-    );
+    let activeBoss: EnemyUnit | undefined = this.clashBoss ?? undefined;
+    if (!activeBoss) {
+      let bestDist = 64;
+      for (const e of this.enemies) {
+        if (!e.alive || !isBossKind(e.kind)) continue;
+        const d = e.pos.distanceTo(focusPos);
+        if (d < bestDist) {
+          bestDist = d;
+          activeBoss = e;
+        }
+      }
+    }
 
     const controllers = this.gamepads.getConnectedSlots().map((c) => ({
       slot: c.slot,
@@ -3286,12 +4051,17 @@ class PowerFriendsGame {
       enemiesDefeated: this.enemiesDefeated,
       giantActive: this.giantActive,
       giantSequence: this.giantSequence,
+      giantHp: this.giantHp,
+      giantMaxHp: this.giantMaxHp,
       mechsReadyCount: this.getMechsReadyCount(),
       shieldActive: this.giantShieldTimer > 0,
       missileCooldown: this.giantMissileCooldown,
       reticle: this.reticleScreen,
+      bossName: activeBoss?.displayName ?? 'MEGA RAT BOSS',
       bossHp: activeBoss ? activeBoss.hp : 0,
       bossMaxHp: activeBoss ? activeBoss.maxHp : 0,
+      bossKind: activeBoss && isBossKind(activeBoss.kind) ? (activeBoss.kind as 'boss' | 'math_boss' | 'word_boss') : undefined,
+      clash: this.activeClash,
       laserCooldown: this.laserCooldown,
       controllers,
       catForms,
@@ -3313,6 +4083,7 @@ class PowerFriendsGame {
       occupants,
       muted: this.audio.muted,
       touchMode: this.touch.mode,
+      bodyControl: this.bodyTracker.getUiState(this.bodyControlEnabled),
       onlineStatus: this.net.statusText,
       toastText: this.toastText,
     });
@@ -3335,9 +4106,30 @@ class PowerFriendsGame {
           enemiesDefeated: self.enemiesDefeated,
           giantActive: self.giantActive,
           giantSequence: self.giantSequence,
+          giantHp: self.giantHp,
+          giantMaxHp: self.giantMaxHp,
           mechsReadyCount: self.getMechsReadyCount(),
           destroyedBuildings: destroyed.buildings,
           destroyedProps: destroyed.props,
+          activeClashBosses: self.enemies
+            .filter((e) => e.alive && isClashBossKind(e.kind))
+            .map((e) => ({
+              kind: e.kind as 'math_boss' | 'word_boss',
+              x: Number(e.pos.x.toFixed(2)),
+              z: Number(e.pos.z.toFixed(2)),
+              hp: e.hp,
+            })),
+          nextGiantSpawnTimer: Number(self.giantSpawner.nextSpawnTimer.toFixed(2)),
+          activeClash: {
+            active: !!self.activeClash,
+            kind: self.activeClash ? self.activeClash.kind : null,
+            bossName: self.activeClash ? self.activeClash.bossName : '',
+            timeRemaining: self.activeClash ? Number(self.activeClash.timeRemaining.toFixed(2)) : 0,
+            status: self.activeClash ? self.activeClash.status : null,
+            wrongCount: self.activeClash ? self.activeClash.wrongCount : 0,
+            mathAnswer: self.activeClash?.math?.answer,
+            wordTarget: self.activeClash?.word?.word,
+          },
           controllers: self.gamepads.getConnectedSlots().map((c) => ({
             slot: c.slot,
             label: c.label,
@@ -3361,6 +4153,19 @@ class PowerFriendsGame {
                 z: Number(p2.pos.z.toFixed(2)),
               }
             : undefined,
+          bodyControl: (() => {
+            const ui = self.bodyTracker.getUiState(self.bodyControlEnabled);
+            return {
+              enabled: ui.enabled,
+              running: ui.running,
+              status: ui.status,
+              tracking: ui.tracking,
+              walkSpeed: Number(ui.walkSpeed.toFixed(3)),
+              turnRate: Number(ui.turnRate.toFixed(3)),
+              activeGesture: ui.activeGesture,
+              gestureLabel: ui.gestureLabel,
+            };
+          })(),
           onlineStatus: self.net.statusText,
         };
       },
@@ -3370,6 +4175,8 @@ class PowerFriendsGame {
         for (let i = 0; i < steps; i++) {
           self.stepSimulation(1 / 60);
         }
+        self.syncUi();
+        if (!self.isSoftwareGl) self.renderFrame();
       },
       pause() {
         self.paused = true;
@@ -3409,6 +4216,87 @@ class PowerFriendsGame {
         if (boss) {
           p1.pos.copy(boss.pos).add(new THREE.Vector3(0, 0, 5));
         }
+      },
+      teleportToBoss(kind: 'math_boss' | 'word_boss' | 'boss') {
+        const boss = self.enemies.find((e) => e.alive && e.kind === kind);
+        if (!boss) return;
+        const dest = boss.pos.clone().add(new THREE.Vector3(0, 0, 12));
+        if (self.giantActive) {
+          self.giantPos.copy(dest);
+          self.giantYaw = Math.PI;
+        } else {
+          const p1 = self.cats.get(self.p1Cat)!;
+          p1.pos.copy(dest);
+          p1.yaw = Math.PI;
+        }
+      },
+      triggerClashLock(kind: 'math' | 'word') {
+        const targetKind: GiantClashBossKind = kind === 'math' ? 'math_boss' : 'word_boss';
+        let boss = self.enemies.find((e) => e.alive && e.kind === targetKind) ?? null;
+        if (!boss) {
+          const refPos = self.giantActive ? self.giantPos : self.cats.get(self.p1Cat)!.pos;
+          boss = self.spawnGiantClashBoss(
+            targetKind,
+            Math.max(-36, Math.min(36, refPos.x)),
+            Math.max(-44, Math.min(44, refPos.z - 14)),
+            0
+          );
+        }
+        if (!boss) return false;
+        if (!self.giantActive) {
+          self.deployAllMechs();
+          self.giantSequence = 'active';
+          self.giantActive = true;
+          self.giantHp = self.giantMaxHp;
+          self.giantGroup.visible = true;
+          self.giantShadow.visible = true;
+          for (const id of CAT_ORDER) {
+            const entry = self.catMeshes.get(id)!;
+            entry.wrap.visible = false;
+            const cs = self.catShadows.get(id);
+            if (cs) cs.visible = false;
+          }
+          self.giantPos.copy(boss.pos).add(new THREE.Vector3(0, 0, 7.5));
+        }
+        boss.lockCooldown = 0;
+        return self.startClashLock(boss);
+      },
+      answerMathClash(choice: number) {
+        self.handleMathAnswer(choice);
+      },
+      pickWordTile(tileId: number) {
+        self.handleWordTilePick(tileId);
+      },
+      removeWordSlot(slotIndex: number) {
+        self.handleWordSlotRemove(slotIndex);
+      },
+      setBodyControlEnabled(enabled: boolean) {
+        self.setBodyControlEnabled(enabled);
+      },
+      injectBodyPose(opts, dt = 1 / 30) {
+        const pose = buildSyntheticPose(opts);
+        const cmd = self.bodyTracker.injectSyntheticPose(pose, dt);
+        self.lastBodyCommand = cmd;
+        if (self.bodyControlEnabled && self.giantActive && !self.activeClash) {
+          if (Math.abs(cmd.turnRate) > 0.01) {
+            self.giantYaw += cmd.turnRate * 2.15 * dt;
+            const desiredCamYaw = self.giantYaw + Math.PI;
+            let camDiff = desiredCamYaw - self.cam1Yaw;
+            while (camDiff > Math.PI) camDiff -= Math.PI * 2;
+            while (camDiff < -Math.PI) camDiff += Math.PI * 2;
+            self.cam1Yaw += camDiff * Math.min(1, 3.8 * dt);
+          }
+          if (cmd.punchSide) self.triggerGiantPunch(cmd.punchSide);
+          if (cmd.fireLaser) self.fireGiantLaser();
+          if (cmd.fireMissiles) self.fireGiantMissiles();
+          if (cmd.triggerShield) self.triggerGiantShield();
+          if (cmd.triggerJump && self.giantPos.y <= 0.05) {
+            self.giantVel.y = 18;
+            self.audio.play('jump');
+            self.vfx.spawnGiantStomp(self.giantPos, 1.15);
+          }
+        }
+        self.syncUi();
       },
     };
   }

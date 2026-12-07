@@ -85,3 +85,26 @@ export async function saveProgress(data: SavedProgress): Promise<void> {
     memStore.set(PROGRESS_KEY, serialized);
   }
 }
+
+const BODY_CONTROL_KEY = 'power_friends_body_control';
+
+export function loadBodyControlSetting(): boolean {
+  try {
+    const raw = window.localStorage.getItem(BODY_CONTROL_KEY);
+    if (raw !== null) return raw === '1' || raw === 'true';
+  } catch {
+    const raw = memStore.get(BODY_CONTROL_KEY);
+    if (raw !== null && raw !== undefined) return raw === '1' || raw === 'true';
+  }
+  return false;
+}
+
+export function saveBodyControlSetting(enabled: boolean): void {
+  const val = enabled ? '1' : '0';
+  try {
+    window.localStorage.setItem(BODY_CONTROL_KEY, val);
+  } catch {
+    memStore.set(BODY_CONTROL_KEY, val);
+  }
+}
+

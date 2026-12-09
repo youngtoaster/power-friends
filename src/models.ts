@@ -53,6 +53,10 @@ export function setSharedSunDirection(dir: THREE.Vector3): void {
   sharedSunDirUniform.value.copy(dir).normalize();
 }
 
+export function getSharedSunDirUniform(): { value: THREE.Vector3 } {
+  return sharedSunDirUniform;
+}
+
 export function getContactShadowTexture(): THREE.CanvasTexture {
   if (cachedContactShadowTex) return cachedContactShadowTex;
   const size = 128;
@@ -424,7 +428,14 @@ function convertToComicMaterial(
         meshName.includes('RibbonTip') ||
         meshName.includes('BeltGem') ||
         meshName.includes('PodCore');
-      const hdrMult = isVisorOrEye ? (std.map ? 1.32 : 1.42) : isBodyAccentGlow ? 1.34 : 1.58;
+      const isLampBulb = meshName === 'Glow_LampBulb';
+      const hdrMult = isLampBulb
+        ? 0.96
+        : isVisorOrEye
+          ? (std.map ? 1.08 : 1.15)
+          : isBodyAccentGlow
+            ? 1.08
+            : 1.18;
       const glowColor = std.map
         ? new THREE.Color(hdrMult, hdrMult, hdrMult)
         : std.emissive.clone().lerp(std.color, 0.22).multiplyScalar(hdrMult);
@@ -604,10 +615,16 @@ function normalizeModel(scene: THREE.Object3D, opts: NormalizeOptions): THREE.Gr
     if (heroForm && heroCatId) {
       if (Array.isArray(mesh.material)) {
         mesh.material = mesh.material.map((m) =>
-          convertHeroFormMaterial(m, heroForm, mesh.name, heroCatId)
+          convertHeroFormMaterial(m, heroForm, mesh.name, heroCatId, sharedSunDirUniform)
         );
       } else if (mesh.material) {
-        mesh.material = convertHeroFormMaterial(mesh.material, heroForm, mesh.name, heroCatId);
+        mesh.material = convertHeroFormMaterial(
+          mesh.material,
+          heroForm,
+          mesh.name,
+          heroCatId,
+          sharedSunDirUniform
+        );
       }
     } else if (Array.isArray(mesh.material)) {
       mesh.material = mesh.material.map((m) =>
@@ -635,31 +652,20 @@ function normalizeModel(scene: THREE.Object3D, opts: NormalizeOptions): THREE.Gr
       m.color.setHex(layerIdx % 2 === 0 ? 0x2ec956 : 0x45de62);
     }
 
-    // Add dual-layered warm comic glow halo around streetlamp bulb
+    // Subtle warm daytime glow halo around streetlamp bulb (no blinding glare orbs)
     if (mesh.name === 'Glow_LampBulb') {
       const innerHalo = new THREE.Mesh(
-        new THREE.SphereGeometry(0.42, 12, 10),
+        new THREE.SphereGeometry(0.22, 12, 10),
         new THREE.MeshBasicMaterial({
-          color: 0xffe48c,
+          color: 0xffe69a,
           transparent: true,
-          opacity: 0.45,
+          opacity: 0.16,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         })
       );
       innerHalo.name = 'LampHalo';
-      const outerHalo = new THREE.Mesh(
-        new THREE.SphereGeometry(0.85, 12, 10),
-        new THREE.MeshBasicMaterial({
-          color: 0xffbe54,
-          transparent: true,
-          opacity: 0.22,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        })
-      );
-      outerHalo.name = 'LampHaloOuter';
-      mesh.add(innerHalo, outerHalo);
+      mesh.add(innerHalo);
     }
 
     if (outlineThickness > 0 && !shouldSkipOutline(mesh.name)) {

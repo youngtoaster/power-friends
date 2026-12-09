@@ -3,6 +3,7 @@ import { isDesktopApp } from './platform';
 import { TouchModeSetting } from './touchControls';
 import { ClashQteState, createCatHeadSvg, createMonsterHeadSvg } from './clashQte';
 import { BodyTrackerUiState } from './bodyTracker';
+import type { DayNightMode, DayNightPhase } from './dayNightCycle';
 
 export interface HudSnapshot {
   screen: 'title' | 'playing' | 'gameover';
@@ -50,6 +51,13 @@ export interface HudSnapshot {
   bodyControl: BodyTrackerUiState;
   onlineStatus: string;
   toastText: string;
+  dayNight: {
+    timeHours: number;
+    timeLabel: string;
+    phase: DayNightPhase;
+    phaseLabel: string;
+    mode: DayNightMode;
+  };
 }
 
 export interface UiCallbacks {
@@ -59,6 +67,7 @@ export interface UiCallbacks {
   onTogglePause(): void;
   onCycleTouchMode(): void;
   onToggleBodyControl(): void;
+  onSetDayNightMode(mode: DayNightMode): void;
   onRecalibrateBodyControl(): void;
   onToggleFullscreen(): void;
   onQuitApp(): void;
@@ -84,8 +93,30 @@ const ICON_MENU = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" s
 const ICON_HELP = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`;
 const ICON_SETTINGS = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
 const ICON_MAX = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>`;
+const ICON_PLAY = `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>`;
+const ICON_CLOSE = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+const ICON_SUN = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>`;
+const ICON_MOON = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
 
-const CHOICE_COLORS = ['#ef233c', '#1868e0', '#22a853', '#8b3dff'];
+const CHOICE_BTN_CLASSES = ['pf-btn-hero', 'pf-btn-blue', 'pf-btn-emerald', 'pf-btn-magenta'];
+const HUD_HERO_TEXT_HEX: Record<CatId, string> = {
+  red: '#ff646c',
+  blue: '#62c4ff',
+  yellow: '#ffe05a',
+  pink: '#ff82ce',
+  green: '#62f598',
+};
+
+function renderPillSwitch(id: string, checked: boolean, ariaLabel: string): string {
+  return `
+    <button id="${id}" type="button" role="switch" aria-checked="${checked}" aria-label="${ariaLabel}" class="pf-switch">
+      <span class="pf-switch-track">
+        <span class="pf-switch-knob"></span>
+        <span class="pf-switch-label">${checked ? 'ON' : 'OFF'}</span>
+      </span>
+    </button>
+  `;
+}
 
 export class GameUI {
   private root: HTMLElement;
@@ -135,7 +166,7 @@ export class GameUI {
     // Center split-screen divider
     this.splitDividerEl = document.createElement('div');
     this.splitDividerEl.style.cssText =
-      'display:none;position:fixed;top:0;bottom:0;left:50%;width:4px;transform:translateX(-50%);background:#0e1220;box-shadow:0 0 0 2px #f6c324;z-index:1;pointer-events:none;transition:opacity 0.25s ease;';
+      'display:none;position:fixed;top:0;bottom:0;left:50%;width:3px;transform:translateX(-50%);background:rgba(10,16,36,0.9);box-shadow:0 0 12px rgba(255,216,74,0.65);z-index:1;pointer-events:none;transition:opacity 0.25s ease;';
     this.root.appendChild(this.splitDividerEl);
 
     // P2 Gunner Reticle for 2P Unified Giant Robot Mode
@@ -143,67 +174,83 @@ export class GameUI {
     this.reticleEl.style.cssText =
       'display:none;position:fixed;width:54px;height:54px;transform:translate(-50%,-50%);pointer-events:none;z-index:11;';
     this.reticleEl.innerHTML = `
-      <div style="position:absolute;inset:0;border:3px solid #52ebff;border-radius:50%;box-shadow:0 0 10px #52ebff,inset 0 0 8px rgba(82,235,255,0.45);"></div>
-      <div style="position:absolute;left:50%;top:50%;width:8px;height:8px;transform:translate(-50%,-50%);background:#ffd83b;border-radius:50%;border:2px solid #0e1220;"></div>
-      <div style="position:absolute;left:50%;top:-18px;transform:translateX(-50%);font-family:'ChakraPetch',sans-serif;font-size:10px;color:#52ebff;text-shadow:0 1px 3px #000;white-space:nowrap;">P2 AIM</div>
+      <div style="position:absolute;inset:0;border:2px solid #52e8ff;border-radius:50%;box-shadow:0 0 14px rgba(82,232,255,0.8),inset 0 0 8px rgba(82,232,255,0.35);"></div>
+      <div style="position:absolute;left:50%;top:50%;width:8px;height:8px;transform:translate(-50%,-50%);background:#ffd84a;border-radius:50%;box-shadow:0 0 8px #ffd84a;"></div>
+      <div style="position:absolute;left:50%;top:-19px;transform:translateX(-50%);font-family:'ChakraPetch',sans-serif;font-size:10px;color:#52e8ff;text-shadow:0 1px 4px rgba(0,0,0,0.85);white-space:nowrap;">P2 AIM</div>
     `;
     this.root.appendChild(this.reticleEl);
 
     // Cinematic Combine / Break-Apart Banner
     this.cinemaBannerEl = document.createElement('div');
     this.cinemaBannerEl.style.cssText =
-      'display:none;position:fixed;left:50%;bottom:32px;transform:translateX(-50%);padding:10px 26px;background:linear-gradient(90deg,#e52521,#f6b818,#1868e0);border:4px solid #0e1220;border-radius:14px;box-shadow:6px 6px 0 #0e1220;font-family:"Bangers",sans-serif;font-size:32px;letter-spacing:0.08em;color:#fff;text-shadow:3px 3px 0 #0e1220;z-index:20;pointer-events:none;white-space:nowrap;';
+      'display:none;position:fixed;left:50%;bottom:34px;transform:translateX(-50%);padding:11px 28px;background:linear-gradient(90deg,rgba(224,31,45,0.92),rgba(236,167,18,0.94),rgba(23,98,223,0.92));backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,0.45);border-radius:14px;box-shadow:0 16px 36px rgba(4,8,22,0.58);font-family:"Bangers",sans-serif;font-size:32px;letter-spacing:0.08em;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,0.55);z-index:20;pointer-events:none;white-space:nowrap;';
     this.root.appendChild(this.cinemaBannerEl);
 
+    // =====================================================================
     // MAIN MENU / TITLE SCREEN
+    // =====================================================================
     this.titleEl = document.createElement('div');
     this.titleEl.className = 'title-shell';
     this.titleEl.innerHTML = `
       <div class="title-panel">
         <div style="display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;">
           <img src="assets/branding/power_friends_logo.png" alt="POWER FRIENDS" class="pf-logo-img" />
-          <div style="color:#ffd83b;font-family:'ChakraPetch',sans-serif;font-size:13px;letter-spacing:0.08em;text-transform:uppercase;text-shadow:0 2px 6px #000;">
+          <div style="color:#ffd84a;font-family:'ChakraPetch',sans-serif;font-size:12px;letter-spacing:0.14em;text-transform:uppercase;text-shadow:0 2px 10px rgba(0,0,0,0.75);">
             Mega Zord vs Math &amp; Word Monsters
           </div>
         </div>
 
-        <div style="display:flex;flex-direction:column;gap:9px;width:100%;">
-          <div class="title-mode-stack">
-            <button id="btn-play-solo" data-start="true" class="comic-btn" style="padding:12px 16px;font-size:24px;white-space:nowrap;background:linear-gradient(180deg,#ff3b36 0%,#d91d19 100%);color:#fff;text-shadow:2px 2px 0 #0e1220;">
-              PLAY SOLO
-            </button>
-            <button id="btn-play-split" class="comic-btn" style="padding:11px 16px;font-size:22px;white-space:nowrap;background:linear-gradient(180deg,#2680ff 0%,#1454c4 100%);color:#fff;text-shadow:2px 2px 0 #0e1220;">
+        <div class="title-dock">
+          <button id="btn-play-solo" data-start="true" class="pf-btn pf-btn-display pf-btn-hero" style="padding:14px 18px;font-size:27px;">
+            ${ICON_PLAY}<span>PLAY SOLO</span>
+          </button>
+
+          <div class="title-secondary-row">
+            <button id="btn-play-split" class="pf-btn pf-btn-blue" style="padding:11px 12px;font-size:13px;">
               2P SPLIT-SCREEN
             </button>
-            <button id="btn-play-online" class="comic-btn" style="padding:11px 16px;font-size:22px;white-space:nowrap;background:linear-gradient(180deg,#2cc462 0%,#1b7a3c 100%);color:#fff;text-shadow:2px 2px 0 #0e1220;">
+            <button id="btn-play-online" class="pf-btn pf-btn-emerald" style="padding:11px 12px;font-size:13px;">
               ONLINE CO-OP
             </button>
           </div>
 
-          <div style="display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;">
-            <button id="title-btn-settings" class="comic-btn" title="Settings" style="padding:7px 12px;font-size:14px;background:#1d3560;color:#ffd83b;display:flex;align-items:center;gap:6px;">
-              ${ICON_SETTINGS}<span>SETTINGS</span>
+          <div style="display:flex;flex-direction:column;gap:5px;padding-top:2px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;font-family:'ChakraPetch',sans-serif;font-size:10.5px;letter-spacing:0.08em;color:#adc0e6;">
+              <span>SKY &amp; TIME CYCLE</span>
+              <span id="title-sky-clock" class="tabular" style="color:#ffd84a;">10:30 AM · Morning</span>
+            </div>
+            <div id="title-sky-bar" class="pf-seg-group" role="group" aria-label="Time of Day Preset">
+              <button type="button" class="pf-seg-btn" data-sky-mode="auto" aria-pressed="true">Auto</button>
+              <button type="button" class="pf-seg-btn" data-sky-mode="day" aria-pressed="false">Day</button>
+              <button type="button" class="pf-seg-btn" data-sky-mode="sunset" aria-pressed="false">Sunset</button>
+              <button type="button" class="pf-seg-btn" data-sky-mode="night" aria-pressed="false">Night</button>
+            </div>
+          </div>
+
+          <div class="title-utility-row">
+            <button id="title-btn-settings" class="pf-btn pf-btn-glass-gold" title="Settings" style="flex:1;padding:8px 10px;font-size:12px;">
+              ${ICON_SETTINGS}<span>Settings</span>
             </button>
-            <button id="title-btn-controls" class="comic-btn" title="Controls" style="padding:7px 12px;font-size:14px;background:#1b2646;color:#fff;display:flex;align-items:center;gap:6px;">
-              ${ICON_HELP}<span>CONTROLS</span>
+            <button id="title-btn-controls" class="pf-btn pf-btn-glass" title="Controls" style="flex:1;padding:8px 10px;font-size:12px;">
+              ${ICON_HELP}<span>Controls</span>
             </button>
-            <button id="title-btn-mute" class="comic-btn" title="Audio" aria-label="Toggle Audio" style="padding:7px 12px;font-size:14px;background:#1b2646;color:#fff;display:flex;align-items:center;gap:6px;">
+            <button id="title-btn-mute" class="pf-btn pf-btn-glass" title="Toggle Audio" aria-label="Toggle Audio" style="padding:8px 12px;">
               ${ICON_VOLUME_ON}
             </button>
-            <button id="title-btn-full" class="comic-btn" style="padding:7px 12px;font-size:14px;background:#263052;color:#fff;display:flex;align-items:center;gap:6px;">
-              ${ICON_MAX}<span>FULL</span>
+            <button id="title-btn-full" class="pf-btn pf-btn-glass" title="Fullscreen" aria-label="Fullscreen" style="padding:8px 12px;">
+              ${ICON_MAX}
             </button>
             ${
               desktop
-                ? `<button id="title-btn-quit" class="comic-btn" style="padding:7px 12px;font-size:14px;background:#3a1d2e;color:#ffd2d2;">QUIT</button>`
+                ? `<button id="title-btn-quit" class="pf-btn pf-btn-danger" style="padding:8px 11px;font-size:12px;">Quit</button>`
                 : ''
             }
           </div>
+        </div>
 
-          <div style="display:flex;flex-direction:column;align-items:center;gap:2px;font-family:'ChakraPetch',sans-serif;font-size:11px;text-align:center;text-shadow:0 2px 4px #000;">
-            <span id="title-controllers" style="color:#78ff9b;"></span>
-            <span id="title-best" class="tabular" style="color:#ffd83b;"></span>
-          </div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:3px;font-family:'ChakraPetch',sans-serif;font-size:11px;text-align:center;text-shadow:0 2px 6px rgba(0,0,0,0.85);">
+          <span id="title-controllers" style="color:#96f7be;"></span>
+          <span id="title-best" class="tabular" style="color:#ffd84a;"></span>
         </div>
       </div>
     `;
@@ -226,29 +273,66 @@ export class GameUI {
     this.titleEl.querySelector('#title-btn-mute')!.addEventListener('click', () => this.cb.onToggleMute());
     this.titleEl.querySelector('#title-btn-full')!.addEventListener('click', () => this.cb.onToggleFullscreen());
     this.titleEl.querySelector('#title-btn-quit')?.addEventListener('click', () => this.cb.onQuitApp());
+    this.titleEl.querySelectorAll<HTMLButtonElement>('#title-sky-bar [data-sky-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const m = btn.dataset.skyMode as DayNightMode;
+        if (m) this.cb.onSetDayNightMode(m);
+      });
+    });
 
+    // =====================================================================
     // CONTROLS HELP MODAL
+    // =====================================================================
     this.controlsEl = document.createElement('div');
-    this.controlsEl.style.cssText =
-      'display:none;position:fixed;inset:0;align-items:center;justify-content:center;background:rgba(10,15,32,0.82);pointer-events:auto;z-index:40;padding:16px;';
+    this.controlsEl.className = 'pf-modal-backdrop';
+    this.controlsEl.style.zIndex = '40';
     this.controlsEl.innerHTML = `
-      <div class="comic-plate" style="padding:20px 24px;max-width:620px;width:100%;color:#eef3ff;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-          <h2 style="margin:0;font-family:'Bangers',sans-serif;font-size:32px;color:#ffd83b;letter-spacing:0.04em;">HOW TO PLAY POWER FRIENDS</h2>
-          <button id="ctrl-close" class="comic-btn" style="padding:4px 14px;font-size:16px;background:#e52521;color:#fff;">CLOSE</button>
+      <div class="pf-modal-card" style="padding:22px 24px;max-width:640px;display:flex;flex-direction:column;gap:14px;">
+        <div class="pf-modal-header">
+          <h2 class="pf-modal-title">HOW TO PLAY</h2>
+          <button id="ctrl-close" class="pf-btn pf-btn-danger" style="min-height:40px;padding:6px 14px;font-size:12px;">
+            ${ICON_CLOSE}<span>Close</span>
+          </button>
         </div>
-        <div style="display:grid;gap:10px;font-size:13px;line-height:1.45;">
-          <div style="padding:10px 12px;background:#0b1020;border-radius:8px;border:2px solid #263052;">
-            <div style="font-family:'ChakraPetch',sans-serif;color:#a8ff3e;margin-bottom:4px;">GIANT MATH &amp; WORD MONSTERS (MEGA ZORD CLASH LOCK)</div>
-            Press <strong>G</strong> to unite all 5 Animal Mechs into the Mega Zord! Whenever the Mega Zord hits the Giant Math Monster or Giant Word Monster, they grab each other in a 1-minute Strength Lock. Solve the cat +/− monster head math or click letters to spell the picture to deal massive damage! Wrong answers hurt the Mega Zord, and running out of time lets the monster land a huge hit.
+        <div style="display:grid;gap:10px;font-size:13px;line-height:1.5;color:#dbe6ff;">
+          <div class="pf-subcard">
+            <div style="font-family:'ChakraPetch',sans-serif;font-size:12px;letter-spacing:0.06em;color:#78ff9b;margin-bottom:5px;">
+              GIANT MATH &amp; WORD MONSTERS — STRENGTH LOCK FINISHER
+            </div>
+            Press <span class="pf-kbd">G</span> to unite all 5 Animal Zords into the Mega Zord. Battle the Giant Math or Word Monster down to <strong>10 HP</strong> and strike to trigger a 1-minute Strength Lock. Answer the math equation or spell the picture word to finish the monster!
           </div>
-          <div style="padding:10px 12px;background:#0b1020;border-radius:8px;border:2px solid #263052;">
-            <div style="font-family:'ChakraPetch',sans-serif;color:#ffd83b;margin-bottom:4px;">KEYBOARD &amp; MOUSE (P1 / SOLO)</div>
-            WASD / Arrows: Move • Shift: Sprint • Space: Jump / Pink Mech Fly • Drag Mouse or Q/E: Camera • F or Right-Click: Attack / Laser • M: Morph • Z: Animal Mech • G: Mega Zord • 1-5 / Tab: Switch Cat • Esc: Pause
+          <div class="pf-subcard">
+            <div style="font-family:'ChakraPetch',sans-serif;font-size:12px;letter-spacing:0.06em;color:#ffd84a;margin-bottom:6px;">
+              SOLO &amp; P1 KEYBOARD / MOUSE
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;">
+              <span><span class="pf-kbd">WASD</span> Move</span>
+              <span><span class="pf-kbd">Shift</span> Sprint</span>
+              <span><span class="pf-kbd">Space</span> Jump / Fly</span>
+              <span><span class="pf-kbd">F</span> Attack / Laser</span>
+              <span><span class="pf-kbd">M</span> Morph</span>
+              <span><span class="pf-kbd">Z</span> Animal Zord</span>
+              <span><span class="pf-kbd">G</span> Mega Zord</span>
+              <span><span class="pf-kbd">1–5</span> Switch Cat</span>
+              <span><span class="pf-kbd">Q/E</span> Camera</span>
+              <span><span class="pf-kbd">Esc</span> Pause</span>
+            </div>
           </div>
-          <div style="padding:10px 12px;background:#0b1020;border-radius:8px;border:2px solid #263052;">
-            <div style="font-family:'ChakraPetch',sans-serif;color:#52ebff;margin-bottom:4px;">2P SPLIT-SCREEN &amp; CONTROLLERS</div>
-            P2: Arrows Move • R-Shift Jump • I/Enter Attack/Laser • U Morph/Missiles • O Mech/Shield • P Switch Cat. Supports up to 4 PS5/Xbox Controllers &amp; Android Touch.
+          <div class="pf-subcard">
+            <div style="font-family:'ChakraPetch',sans-serif;font-size:12px;letter-spacing:0.06em;color:#52e8ff;margin-bottom:6px;">
+              2P SPLIT-SCREEN &amp; CONTROLLERS
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;">
+              <span><span class="pf-kbd">Arrows</span> P2 Move/Aim</span>
+              <span><span class="pf-kbd">R-Shift</span> Jump</span>
+              <span><span class="pf-kbd">I</span> Attack/Laser</span>
+              <span><span class="pf-kbd">U</span> Morph/Missiles</span>
+              <span><span class="pf-kbd">O</span> Zord/Shield</span>
+              <span><span class="pf-kbd">P</span> Switch Cat</span>
+            </div>
+            <div style="margin-top:6px;font-size:12px;color:#9eb5e0;">
+              Full plug-and-play support for up to 4 PS5 / Xbox controllers and touch screens.
+            </div>
           </div>
         </div>
       </div>
@@ -259,72 +343,99 @@ export class GameUI {
       this.controlsEl.style.display = 'none';
     });
 
-    // SETTINGS MODAL (Mega Zord Camera Body Control + Audio + Touch Pad)
+    // =====================================================================
+    // SETTINGS MODAL (Sky Day-Night Cycle + Mega Zord Camera Body Control + Audio + Touch)
+    // =====================================================================
     this.settingsEl = document.createElement('div');
     this.settingsEl.id = 'settings-modal';
-    this.settingsEl.style.cssText =
-      'display:none;position:fixed;inset:0;align-items:center;justify-content:center;background:rgba(10,15,32,0.84);pointer-events:auto;z-index:42;padding:16px;';
+    this.settingsEl.className = 'pf-modal-backdrop';
+    this.settingsEl.style.zIndex = '42';
     this.settingsEl.innerHTML = `
-      <div class="comic-plate" style="padding:20px 24px;max-width:600px;width:100%;color:#eef3ff;display:flex;flex-direction:column;gap:12px;max-height:92dvh;overflow-y:auto;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
-          <h2 style="margin:0;font-family:'Bangers',sans-serif;font-size:34px;color:#ffd83b;letter-spacing:0.05em;">SETTINGS</h2>
-          <button id="settings-close" class="comic-btn" style="padding:4px 14px;font-size:16px;background:#e52521;color:#fff;">CLOSE</button>
-        </div>
-
-        <div class="settings-toggle-row">
-          <div style="display:flex;flex-direction:column;gap:3px;">
-            <label for="setting-body-toggle" style="font-family:'ChakraPetch',sans-serif;font-size:14px;color:#52ebff;font-weight:700;cursor:pointer;">
-              MEGA ZORD CAMERA BODY CONTROL
-            </label>
-            <div style="font-size:12px;color:#c9d6ff;line-height:1.35;">
-              Pilot the Mega Zord with your body using the camera! Activates automatically whenever you unite into the Mega Zord.
-            </div>
-          </div>
-          <button id="setting-body-toggle" type="button" role="switch" aria-checked="false" aria-label="Mega Zord Camera Body Control" class="settings-switch">
-            OFF
+      <div class="pf-modal-card" style="padding:22px 24px;max-width:610px;display:flex;flex-direction:column;gap:13px;">
+        <div class="pf-modal-header">
+          <h2 class="pf-modal-title">SETTINGS</h2>
+          <button id="settings-close" class="pf-btn pf-btn-danger" style="min-height:40px;padding:6px 14px;font-size:12px;">
+            ${ICON_CLOSE}<span>Close</span>
           </button>
         </div>
 
+        <!-- Day-Night Cycle Control -->
+        <div class="pf-subcard" style="display:flex;flex-direction:column;gap:9px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+            <div>
+              <div style="font-family:'ChakraPetch',sans-serif;font-size:13px;color:#ffd84a;letter-spacing:0.05em;">
+                DAY-NIGHT SKY &amp; LIGHTING CYCLE
+              </div>
+              <div style="font-size:12px;color:#adc0e6;">
+                Auto-cycles dawn, midday, golden sunset, and starlight night, or lock a favorite sky.
+              </div>
+            </div>
+            <span id="setting-sky-clock" class="tabular" style="font-family:'ChakraPetch',sans-serif;font-size:12px;color:#52e8ff;white-space:nowrap;">10:30 AM</span>
+          </div>
+          <div id="setting-sky-bar" class="pf-seg-group" style="grid-template-columns:repeat(5,1fr);" role="group" aria-label="Day-Night Sky Mode">
+            <button type="button" class="pf-seg-btn" data-sky-mode="auto" aria-pressed="true">Auto</button>
+            <button type="button" class="pf-seg-btn" data-sky-mode="dawn" aria-pressed="false">Dawn</button>
+            <button type="button" class="pf-seg-btn" data-sky-mode="day" aria-pressed="false">Day</button>
+            <button type="button" class="pf-seg-btn" data-sky-mode="sunset" aria-pressed="false">Sunset</button>
+            <button type="button" class="pf-seg-btn" data-sky-mode="night" aria-pressed="false">Night</button>
+          </div>
+        </div>
+
+        <!-- Mega Zord Camera Body Control -->
+        <div class="pf-toggle-row">
+          <div style="display:flex;flex-direction:column;gap:3px;">
+            <label for="setting-body-toggle" style="font-family:'ChakraPetch',sans-serif;font-size:13px;color:#52e8ff;letter-spacing:0.05em;cursor:pointer;">
+              MEGA ZORD CAMERA BODY CONTROL
+            </label>
+            <div style="font-size:12px;color:#b8c9ec;line-height:1.35;">
+              Mirrors your arms, hands, walking, and turns 1:1 with the Mega Zord using your camera.
+            </div>
+          </div>
+          ${renderPillSwitch('setting-body-toggle', false, 'Mega Zord Camera Body Control')}
+        </div>
+
+        <!-- Body Gesture Reference Grid (Clean Hairline Cards) -->
         <div style="display:flex;flex-direction:column;gap:6px;">
-          <div style="font-family:'ChakraPetch',sans-serif;font-size:11px;letter-spacing:0.06em;color:#ffd83b;">
-            MEGA ZORD BODY MOVES &amp; GESTURES
+          <div style="font-family:'ChakraPetch',sans-serif;font-size:11px;letter-spacing:0.07em;color:#adc0e6;">
+            BODY CONTROL MOVES &amp; GESTURES
           </div>
           <div class="gesture-list">
-            <div class="gesture-item" style="border-left-color:#62ff8c;">
-              <strong style="color:#62ff8c;">March / Fake Walk in Place</strong>
-              <span style="color:#c9d6ff;">Mega Zord walks forward</span>
+            <div class="gesture-card">
+              <div class="gesture-head" style="color:#62ff8c;"><span class="gesture-dot" style="background:#62ff8c;color:#62ff8c;"></span>March in Place</div>
+              <span style="color:#b8c9ec;">Walks Mega Zord forward</span>
             </div>
-            <div class="gesture-item" style="border-left-color:#52ebff;">
-              <strong style="color:#52ebff;">Turn Shoulders / Lean Left or Right</strong>
-              <span style="color:#c9d6ff;">Turns Mega Zord in that direction</span>
+            <div class="gesture-card">
+              <div class="gesture-head" style="color:#52e8ff;"><span class="gesture-dot" style="background:#52e8ff;color:#52e8ff;"></span>Turn or Lean Left / Right</div>
+              <span style="color:#b8c9ec;">Steers Mega Zord direction</span>
             </div>
-            <div class="gesture-item" style="border-left-color:#ff5a36;">
-              <strong style="color:#ff5a36;">Throw Left or Right Punch</strong>
-              <span style="color:#c9d6ff;">Giant Titan Punch (mirrors your arm)</span>
+            <div class="gesture-card">
+              <div class="gesture-head" style="color:#ff6b52;"><span class="gesture-dot" style="background:#ff6b52;color:#ff6b52;"></span>Move Arms / Throw Punch</div>
+              <span style="color:#b8c9ec;">1:1 Arm mirror &amp; Titan Punch</span>
             </div>
-            <div class="gesture-item" style="border-left-color:#ffd83b;">
-              <strong style="color:#ffd83b;">Push Both Hands Forward / Arms Wide</strong>
-              <span style="color:#c9d6ff;">Fires Power Chest Laser</span>
+            <div class="gesture-card">
+              <div class="gesture-head" style="color:#ffd84a;"><span class="gesture-dot" style="background:#ffd84a;color:#ffd84a;"></span>Arms Wide / Push Forward</div>
+              <span style="color:#b8c9ec;">Fires Power Chest Laser</span>
             </div>
-            <div class="gesture-item" style="border-left-color:#ff64b4;">
-              <strong style="color:#ff64b4;">Raise Both Hands Overhead</strong>
-              <span style="color:#c9d6ff;">Launches Shoulder Missiles</span>
+            <div class="gesture-card">
+              <div class="gesture-head" style="color:#ff78c4;"><span class="gesture-dot" style="background:#ff78c4;color:#ff78c4;"></span>Raise Both Hands High</div>
+              <span style="color:#b8c9ec;">Launches Shoulder Missiles</span>
             </div>
-            <div class="gesture-item" style="border-left-color:#38e8ff;">
-              <strong style="color:#38e8ff;">Cross Arms Over Chest / Hop Up</strong>
-              <span style="color:#c9d6ff;">Aegis Shield / Seismic Stomp Jump</span>
+            <div class="gesture-card">
+              <div class="gesture-head" style="color:#78d4ff;"><span class="gesture-dot" style="background:#78d4ff;color:#78d4ff;"></span>Cross Arms / Hop Up</div>
+              <span style="color:#b8c9ec;">Aegis Shield / Stomp Jump</span>
             </div>
           </div>
         </div>
 
+        <!-- Sound & Touch Pad Row -->
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-          <div class="settings-toggle-row" style="padding:10px 12px;">
-            <span style="font-family:'ChakraPetch',sans-serif;font-size:13px;color:#eef3ff;">SOUND</span>
-            <button id="setting-sound-toggle" type="button" role="switch" aria-checked="true" aria-label="Game Sound" class="settings-switch">ON</button>
+          <div class="pf-toggle-row" style="padding:10px 13px;">
+            <label for="setting-sound-toggle" style="font-family:'ChakraPetch',sans-serif;font-size:13px;color:#eef4ff;cursor:pointer;">SOUND</label>
+            ${renderPillSwitch('setting-sound-toggle', true, 'Game Sound')}
           </div>
-          <div class="settings-toggle-row" style="padding:10px 12px;">
-            <span style="font-family:'ChakraPetch',sans-serif;font-size:13px;color:#eef3ff;">TOUCH PAD</span>
-            <button id="setting-touch-cycle" type="button" class="comic-btn" style="padding:4px 12px;font-size:14px;background:#263052;color:#fff;">AUTO</button>
+          <div class="pf-toggle-row" style="padding:10px 13px;">
+            <span style="font-family:'ChakraPetch',sans-serif;font-size:13px;color:#eef4ff;">TOUCH PAD</span>
+            <button id="setting-touch-cycle" type="button" class="pf-btn pf-btn-glass" style="min-height:38px;padding:5px 14px;font-size:12px;">AUTO</button>
           </div>
         </div>
       </div>
@@ -335,37 +446,45 @@ export class GameUI {
     this.settingsEl.querySelector('#setting-body-toggle')!.addEventListener('click', () => this.cb.onToggleBodyControl());
     this.settingsEl.querySelector('#setting-sound-toggle')!.addEventListener('click', () => this.cb.onToggleMute());
     this.settingsEl.querySelector('#setting-touch-cycle')!.addEventListener('click', () => this.cb.onCycleTouchMode());
+    this.settingsEl.querySelectorAll<HTMLButtonElement>('#setting-sky-bar [data-sky-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const m = btn.dataset.skyMode as DayNightMode;
+        if (m) this.cb.onSetDayNightMode(m);
+      });
+    });
 
+    // =====================================================================
     // MEGA ZORD CAMERA BODY CONTROL PIP HUD
+    // =====================================================================
     this.bodyPipEl = document.createElement('div');
     this.bodyPipEl.id = 'body-control-pip';
     this.bodyPipEl.className = 'body-pip';
     this.bodyPipEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-        <span style="font-family:'Bangers',sans-serif;font-size:16px;letter-spacing:0.05em;color:#52ebff;">BODY PILOT CAM</span>
-        <span id="body-pip-status" style="font-family:'ChakraPetch',sans-serif;font-size:10px;color:#78ff9b;">ONLINE</span>
+        <span style="font-family:'ChakraPetch',sans-serif;font-size:12px;letter-spacing:0.06em;color:#52e8ff;">BODY PILOT CAM</span>
+        <span id="body-pip-status" style="font-family:'ChakraPetch',sans-serif;font-size:10px;color:#62ff8c;">ONLINE</span>
       </div>
       <canvas id="body-pip-canvas" class="body-pip-canvas" width="240" height="160"></canvas>
-      <div id="body-pip-gesture" style="font-family:'ChakraPetch',sans-serif;font-size:11px;font-weight:700;color:#ffd83b;text-align:center;min-height:15px;">
+      <div id="body-pip-gesture" style="font-family:'ChakraPetch',sans-serif;font-size:11px;font-weight:700;color:#ffd84a;text-align:center;min-height:15px;">
         READY — MARCH OR PUNCH!
       </div>
       <div class="body-pip-bars">
         <div>
           <span>WALK</span>
           <div class="body-pip-track">
-            <div id="body-pip-walk-bar" style="height:100%;width:0%;background:#62ff8c;transition:width 0.08s;"></div>
+            <div id="body-pip-walk-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#24c95b,#62ff8c);transition:width 0.08s;"></div>
           </div>
         </div>
         <div>
           <span>TURN</span>
           <div class="body-pip-track">
-            <div id="body-pip-turn-bar" style="position:absolute;top:0;bottom:0;left:50%;width:0%;background:#52ebff;"></div>
+            <div id="body-pip-turn-bar" style="position:absolute;top:0;bottom:0;left:50%;width:0%;background:#52e8ff;"></div>
           </div>
         </div>
       </div>
       <div style="display:flex;gap:6px;">
-        <button id="body-pip-recal" type="button" class="comic-btn" style="flex:1;min-height:34px;padding:3px 6px;font-size:13px;background:#1d3560;color:#fff;">RECALIBRATE</button>
-        <button id="body-pip-off" type="button" class="comic-btn" style="min-height:34px;padding:3px 10px;font-size:13px;background:#3a1d2e;color:#ffd2d2;">OFF</button>
+        <button id="body-pip-recal" type="button" class="pf-btn pf-btn-glass" style="flex:1;min-height:36px;padding:4px 8px;font-size:11px;">Recalibrate</button>
+        <button id="body-pip-off" type="button" class="pf-btn pf-btn-danger" style="min-height:36px;padding:4px 10px;font-size:11px;">Off</button>
       </div>
     `;
     this.root.appendChild(this.bodyPipEl);
@@ -373,83 +492,104 @@ export class GameUI {
     this.bodyPipEl.querySelector('#body-pip-recal')!.addEventListener('click', () => this.cb.onRecalibrateBodyControl());
     this.bodyPipEl.querySelector('#body-pip-off')!.addEventListener('click', () => this.cb.onToggleBodyControl());
 
+    // =====================================================================
     // GAMEPLAY HUD
+    // =====================================================================
     this.hudEl = document.createElement('div');
     this.hudEl.style.cssText =
-      'display:none;position:fixed;inset:0;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));flex-direction:column;justify-content:space-between;pointer-events:none;z-index:12;';
+      'display:none;position:fixed;inset:0;padding:max(14px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));flex-direction:column;justify-content:space-between;pointer-events:none;z-index:12;';
     this.hudEl.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
-        <!-- Top-Left P1 Status -->
-        <div id="hud-p1-card" class="comic-plate" style="padding:10px 14px;min-width:232px;max-width:292px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
+        <!-- Top-Left P1 Command Status Card -->
+        <div id="hud-p1-card" class="pf-panel hud-hero-card">
           <div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px;">
-            <span id="hud-p1-name" style="font-family:'Bangers',sans-serif;font-size:22px;letter-spacing:0.04em;color:#ffd83b;">RED CAT</span>
-            <span id="hud-p1-form" style="font-family:'ChakraPetch',sans-serif;font-size:11px;color:#82d8ff;letter-spacing:0.05em;">KITTY FORM</span>
+            <span id="hud-p1-name" style="font-family:'Bangers',sans-serif;font-size:23px;letter-spacing:0.055em;color:#ffd84a;line-height:1;">RED CAT</span>
+            <span id="hud-p1-form" style="font-family:'ChakraPetch',sans-serif;font-size:10.5px;color:#82dcff;letter-spacing:0.07em;">KITTY FORM</span>
           </div>
-          <div style="margin-top:6px;height:11px;background:#0a0e1b;border-radius:6px;border:2px solid #0e1220;overflow:hidden;">
-            <div id="hud-p1-hp" style="height:100%;width:100%;background:linear-gradient(90deg,#24c95b,#62ff8c);transition:width 0.12s;"></div>
+          <div class="hud-hp-track">
+            <div id="hud-p1-hp" class="hud-hp-fill" style="width:100%;background:linear-gradient(90deg,#1fc762,#62ff96);"></div>
           </div>
-          <div class="tabular" style="margin-top:6px;display:flex;gap:12px;font-family:'ChakraPetch',sans-serif;font-size:12px;color:#e6ecff;">
+          <div class="hud-meta-line tabular">
             <span id="hud-score">SCORE 0</span>
+            <span class="hud-meta-sep">·</span>
             <span id="hud-rescue">RESCUE 0/10</span>
+            <span class="hud-meta-sep">·</span>
             <span id="hud-lives">LIVES 5</span>
           </div>
-          <div id="hud-controllers" style="display:none;margin-top:5px;font-family:'ChakraPetch',sans-serif;font-size:10px;color:#78ff9b;"></div>
+          <div id="hud-clock" class="hud-clock-line tabular" style="display:flex;align-items:center;gap:5px;">
+            <span id="hud-clock-icon">${ICON_SUN}</span>
+            <span id="hud-clock-text">10:30 AM · Morning</span>
+          </div>
+          <div id="hud-controllers" style="display:none;margin-top:4px;font-family:'ChakraPetch',sans-serif;font-size:10px;color:#78ff9b;"></div>
         </div>
 
-        <!-- Top-Center Objective / Boss -->
-        <div style="display:flex;flex-direction:column;align-items:center;gap:6px;flex:1;max-width:460px;">
-          <div id="hud-objective" class="comic-plate" style="padding:6px 14px;font-family:'ChakraPetch',sans-serif;font-size:12px;color:#fff;text-align:center;">
-            Press [G] for Mega Zord to battle Giant Math &amp; Word Monsters
+        <!-- Top-Center Objective / Boss Meter -->
+        <div style="display:flex;flex-direction:column;align-items:center;gap:8px;flex:1;max-width:468px;">
+          <div id="hud-objective" class="pf-panel" style="padding:7px 15px;font-family:'ChakraPetch',sans-serif;font-size:11.5px;letter-spacing:0.03em;color:#eef5ff;text-align:center;">
+            Press [G] to Unite Mega Zord &amp; defeat Giant Math &amp; Word Monsters
           </div>
-          <div id="hud-boss-wrap" class="comic-plate" style="display:none;width:100%;max-width:360px;padding:6px 12px;">
+          <div id="hud-boss-wrap" class="pf-panel" style="display:none;width:100%;max-width:376px;padding:9px 14px;border-color:rgba(255,216,74,0.35);">
             <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">
-              <div id="hud-boss-name" style="font-family:'Bangers',sans-serif;font-size:18px;letter-spacing:0.05em;color:#a8ff3e;">GIANT MATH MONSTER</div>
+              <div id="hud-boss-name" style="font-family:'Bangers',sans-serif;font-size:20px;letter-spacing:0.055em;color:#a8ff3e;line-height:1;">GIANT MATH MONSTER</div>
               <div id="hud-boss-hp-num" class="tabular" style="font-family:'ChakraPetch',sans-serif;font-size:11px;color:#eef3ff;">600 / 600</div>
             </div>
-            <div style="margin-top:3px;height:10px;background:#100a1c;border-radius:6px;border:2px solid #0e1220;overflow:hidden;">
-              <div id="hud-boss-hp" style="height:100%;width:100%;background:linear-gradient(90deg,#a8ff3e,#7c3aed);transition:width 0.12s;"></div>
+            <div class="hud-hp-track" style="margin-top:5px;">
+              <div id="hud-boss-hp" class="hud-hp-fill" style="width:100%;background:linear-gradient(90deg,#7c3aed,#a8ff3e);"></div>
             </div>
           </div>
-          <div id="hud-toast" style="display:none;padding:6px 16px;border-radius:10px;background:#ffd83b;color:#0e1220;font-family:'Bangers',sans-serif;font-size:20px;border:3px solid #0e1220;box-shadow:0 4px 0 #0e1220;text-align:center;"></div>
+          <div id="hud-toast" style="display:none;padding:7px 18px;border-radius:12px;background:linear-gradient(180deg,#ffe05a,#eca712);color:#0b1124;font-family:'Bangers',sans-serif;font-size:21px;letter-spacing:0.06em;border:1px solid rgba(255,250,210,0.8);box-shadow:0 12px 26px rgba(4,8,22,0.52);text-align:center;"></div>
         </div>
 
-        <!-- Top-Right Utility & P2 -->
+        <!-- Top-Right Utility Controls & P2 Card -->
         <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px;">
-          <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
-            <button id="btn-coop" class="comic-btn" style="padding:6px 12px;font-size:16px;background:#227438;color:#fff;">CO-OP</button>
-            <button id="btn-mute" class="comic-btn" aria-label="Toggle Sound" style="padding:6px 12px;font-size:16px;background:#263052;color:#fff;display:flex;align-items:center;gap:6px;">
+          <div style="display:flex;gap:7px;flex-wrap:wrap;justify-content:flex-end;">
+            <button id="btn-coop" class="pf-btn pf-btn-emerald" style="padding:7px 12px;font-size:12px;">Co-op</button>
+            <button id="btn-settings-hud" class="pf-btn pf-btn-glass" aria-label="Settings" title="Settings" style="padding:7px 11px;font-size:12px;">
+              ${ICON_SETTINGS}
+            </button>
+            <button id="btn-mute" class="pf-btn pf-btn-glass" aria-label="Toggle Sound" style="padding:7px 11px;font-size:12px;">
               ${ICON_VOLUME_ON}<span>ON</span>
             </button>
-            <button id="btn-pause" class="comic-btn" aria-label="Pause Menu" style="padding:6px 12px;font-size:16px;background:#1b2646;color:#ffd83b;display:flex;align-items:center;gap:6px;">
-              ${ICON_MENU}<span>MENU</span>
+            <button id="btn-pause" class="pf-btn pf-btn-glass-gold" aria-label="Pause Menu" style="padding:7px 13px;font-size:12px;">
+              ${ICON_MENU}<span>Menu</span>
             </button>
           </div>
-          <div id="hud-p2-card" class="comic-plate" style="display:none;padding:8px 12px;min-width:195px;">
+          <div id="hud-p2-card" class="pf-panel" style="display:none;padding:9px 13px;min-width:205px;border-top:2px solid #52e8ff;">
             <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;">
-              <span id="hud-p2-name" style="font-family:'Bangers',sans-serif;font-size:18px;color:#78c4ff;">P2: BLUE CAT</span>
-              <span id="hud-p2-form" style="font-family:'ChakraPetch',sans-serif;font-size:11px;color:#9de1ff;">KITTY</span>
+              <span id="hud-p2-name" style="font-family:'Bangers',sans-serif;font-size:19px;letter-spacing:0.05em;color:#78c4ff;">P2: BLUE CAT</span>
+              <span id="hud-p2-form" style="font-family:'ChakraPetch',sans-serif;font-size:10.5px;color:#9de1ff;">KITTY</span>
             </div>
-            <div style="margin-top:4px;height:8px;background:#0b0f1c;border-radius:6px;border:2px solid #0e1220;overflow:hidden;">
-              <div id="hud-p2-hp" style="height:100%;width:100%;background:#40bfff;"></div>
+            <div class="hud-hp-track" style="height:8px;margin-top:5px;">
+              <div id="hud-p2-hp" class="hud-hp-fill" style="width:100%;background:linear-gradient(90deg,#1a8cff,#52e8ff);"></div>
             </div>
-            <div id="hud-p2-controls" style="margin-top:4px;font-size:10px;color:#c9d6ff;">Arrows/Pad2 • I Atk • U Morph • O Mech • P Cat</div>
+            <div id="hud-p2-controls" style="margin-top:5px;font-size:10px;color:#adc0e6;">Arrows/Pad2 · I Atk · U Morph · O Mech · P Cat</div>
           </div>
         </div>
       </div>
 
-      <!-- Bottom Center Controls + Co-op Giant Bar + Squad Switcher -->
-      <div id="hud-bottom-wrap" style="display:flex;flex-direction:column;align-items:center;gap:7px;margin:0 auto;max-width:740px;">
-        <div id="hud-coop-giant-bar" class="comic-plate" style="display:none;padding:7px 14px;font-family:'ChakraPetch',sans-serif;font-size:11px;color:#fff;text-align:center;line-height:1.4;border-color:#ffd83b;">
-          <span style="color:#ffd83b;">P1 PILOT:</span> WASD/Pad1 Move • Space/A Stomp • F/X Punch &nbsp;|&nbsp;
-          <span style="color:#52ebff;">P2 GUNNER:</span> Arrows/Pad2 Aim • I/X/RT Chest Laser • U/Y Missiles • O/B Shield
+      <!-- Bottom Center Action Dock + Co-op Giant Bar + 5-Cat Squad Switcher -->
+      <div id="hud-bottom-wrap" style="display:flex;flex-direction:column;align-items:center;gap:8px;margin:0 auto;max-width:780px;">
+        <div id="hud-coop-giant-bar" class="pf-panel" style="display:none;padding:7px 15px;font-family:'ChakraPetch',sans-serif;font-size:11px;color:#eef5ff;text-align:center;line-height:1.4;border-color:rgba(255,216,74,0.45);">
+          <span style="color:#ffd84a;">P1 PILOT:</span> WASD/Pad1 Move · Space/A Stomp · F/X Punch &nbsp;|&nbsp;
+          <span style="color:#52e8ff;">P2 GUNNER:</span> Arrows/Pad2 Aim · I/RT Chest Laser · U/Y Missiles · O/B Shield
         </div>
-        <div id="hud-desktop-acts" style="display:flex;flex-wrap:wrap;justify-content:center;gap:6px;">
-          <button id="btn-act-morph" class="comic-btn" style="padding:6px 12px;font-size:15px;background:#f6b818;color:#0e1220;">[M] MORPH</button>
-          <button id="btn-act-mech" class="comic-btn" style="padding:6px 12px;font-size:15px;background:#1868e0;color:#fff;">[Z] MECH</button>
-          <button id="btn-act-giant" class="comic-btn" style="padding:6px 14px;font-size:16px;background:#e52521;color:#fff;">[G] UNITE MEGA ZORD</button>
-          <button id="btn-act-atk" class="comic-btn" style="padding:6px 12px;font-size:15px;background:#f0649e;color:#fff;">[F] ATTACK</button>
+
+        <div id="hud-desktop-acts" style="display:flex;flex-wrap:wrap;justify-content:center;gap:7px;">
+          <button id="btn-act-morph" class="pf-btn pf-btn-gold" style="padding:7px 13px;font-size:12px;">
+            <span class="pf-kbd">M</span><span class="act-label">Morph Up</span>
+          </button>
+          <button id="btn-act-mech" class="pf-btn pf-btn-blue" style="padding:7px 13px;font-size:12px;">
+            <span class="pf-kbd">Z</span><span class="act-label">Call Zord</span>
+          </button>
+          <button id="btn-act-giant" class="pf-btn pf-btn-hero" style="padding:7px 15px;font-size:12.5px;">
+            <span class="pf-kbd">G</span><span class="act-label">Unite Mega Zord</span>
+          </button>
+          <button id="btn-act-atk" class="pf-btn pf-btn-magenta" style="padding:7px 13px;font-size:12px;">
+            <span class="pf-kbd">F</span><span class="act-label">Attack</span>
+          </button>
         </div>
-        <div id="hud-squad-bar" class="comic-plate" style="display:flex;gap:6px;padding:6px 8px;pointer-events:auto;"></div>
+
+        <div id="hud-squad-bar" class="pf-panel hud-squad-dock"></div>
       </div>
     `;
     this.root.appendChild(this.hudEl);
@@ -459,6 +599,7 @@ export class GameUI {
     this.hudEl.querySelector('#btn-act-giant')!.addEventListener('click', () => this.cb.onToggleGiant());
     this.hudEl.querySelector('#btn-act-atk')!.addEventListener('click', () => this.cb.onAttack());
     this.hudEl.querySelector('#btn-mute')!.addEventListener('click', () => this.cb.onToggleMute());
+    this.hudEl.querySelector('#btn-settings-hud')!.addEventListener('click', () => this.openSettings(!this.settingsOpen));
     this.hudEl.querySelector('#btn-pause')!.addEventListener('click', () => this.cb.onTogglePause());
     this.hudEl.querySelector('#btn-coop')!.addEventListener('click', () => {
       this.coopOpen = !this.coopOpen;
@@ -470,14 +611,15 @@ export class GameUI {
       const spec = CAT_SPECS[catId];
       const btn = document.createElement('button');
       btn.id = `squad-btn-${catId}`;
-      btn.className = 'comic-btn';
-      btn.style.cssText = `padding:5px 10px;font-size:13px;min-height:44px;background:${spec.colorHex};color:${catId === 'yellow' || catId === 'pink' ? '#0e1220' : '#fff'};display:flex;align-items:center;gap:4px;`;
-      btn.textContent = `${idx + 1} ${spec.name.split(' ')[0].toUpperCase()}`;
+      btn.className = 'pf-squad-btn';
+      btn.innerHTML = `<span class="pf-squad-dot" style="background:${spec.colorHex};color:${spec.colorHex};"></span><span class="sq-label">${idx + 1} ${spec.name.split(' ')[0].toUpperCase()}</span>`;
       btn.addEventListener('click', () => this.cb.onSwitchCat(catId));
       squadBar.appendChild(btn);
     });
 
+    // =====================================================================
     // STRENGTH LOCK CLASH QTE OVERLAY (Math Monster & Word Monster)
+    // =====================================================================
     this.clashEl = document.createElement('div');
     this.clashEl.id = 'clash-qte-overlay';
     this.clashEl.className = 'clash-overlay';
@@ -485,52 +627,52 @@ export class GameUI {
       <div class="clash-card">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
           <div>
-            <div style="font-family:'ChakraPetch',sans-serif;font-size:11px;letter-spacing:0.08em;color:#52ebff;">MEGA ZORD STRENGTH LOCK</div>
-            <div id="clash-title" style="font-family:'Bangers',sans-serif;font-size:28px;letter-spacing:0.05em;color:#ffd83b;text-shadow:2px 2px 0 #0e1220;line-height:1.05;">CLASH VS GIANT MATH MONSTER</div>
+            <div style="font-family:'ChakraPetch',sans-serif;font-size:11px;letter-spacing:0.10em;color:#52e8ff;">MEGA ZORD STRENGTH LOCK</div>
+            <div id="clash-title" style="font-family:'Bangers',sans-serif;font-size:29px;letter-spacing:0.055em;color:#ffd84a;text-shadow:0 2px 10px rgba(255,216,74,0.28);line-height:1.05;">CLASH VS GIANT MATH MONSTER</div>
           </div>
-          <div style="display:flex;align-items:center;gap:12px;">
-            <div style="text-align:right;">
-              <div style="font-family:'ChakraPetch',sans-serif;font-size:10px;color:#b8c7ee;">TIME LEFT</div>
-              <div id="clash-timer-text" class="tabular" style="font-family:'Bangers',sans-serif;font-size:32px;color:#ffd83b;text-shadow:2px 2px 0 #0e1220;line-height:1;">1:00</div>
-            </div>
+          <div style="text-align:right;">
+            <div style="font-family:'ChakraPetch',sans-serif;font-size:10px;letter-spacing:0.08em;color:#adc0e6;">TIME LEFT</div>
+            <div id="clash-timer-text" class="tabular" style="font-family:'Bangers',sans-serif;font-size:34px;color:#62ff8c;line-height:1;">1:00</div>
           </div>
         </div>
 
-        <!-- Timer Bar + Zord vs Monster HP Strip -->
-        <div style="display:grid;gap:6px;">
-          <div style="height:10px;background:#0a0e1b;border-radius:6px;border:2px solid #0e1220;overflow:hidden;">
-            <div id="clash-timer-bar" style="height:100%;width:100%;background:linear-gradient(90deg,#38e8ff,#ffd83b);transition:width 0.1s linear;"></div>
+        <div style="display:grid;gap:7px;">
+          <div class="hud-hp-track" style="margin-top:0;height:10px;">
+            <div id="clash-timer-bar" class="hud-hp-fill" style="width:100%;background:linear-gradient(90deg,#2ec46a,#52e8ff);transition:width 0.1s linear;"></div>
           </div>
-          <div class="tabular" style="display:flex;justify-content:space-between;align-items:center;gap:12px;font-family:'ChakraPetch',sans-serif;font-size:11px;">
+          <div class="tabular" style="display:flex;justify-content:space-between;align-items:center;gap:12px;font-family:'ChakraPetch',sans-serif;font-size:11.5px;">
             <span id="clash-zord-hp" style="color:#62ff8c;">MEGA ZORD: 500/500 HP</span>
-            <span id="clash-feedback" style="color:#ffd83b;text-align:center;flex:1;">SOLVE TO OVERPOWER!</span>
-            <span id="clash-boss-hp" style="color:#ff78a8;">MONSTER: 600/600 HP</span>
+            <span id="clash-feedback" style="color:#ffd84a;text-align:center;flex:1;">SOLVE TO OVERPOWER!</span>
+            <span id="clash-boss-hp" style="color:#ff84b2;">MONSTER: 600/600 HP</span>
           </div>
         </div>
 
-        <!-- Dynamic QTE Body (Math or Word) -->
         <div id="clash-body"></div>
       </div>
     `;
     this.root.appendChild(this.clashEl);
 
-    // PAUSE MENU OVERLAY
+    // =====================================================================
+    // PAUSE MENU MODAL
+    // =====================================================================
     this.pauseEl = document.createElement('div');
-    this.pauseEl.style.cssText =
-      'display:none;position:fixed;inset:0;align-items:center;justify-content:center;background:rgba(10,15,32,0.82);pointer-events:auto;z-index:35;padding:16px;';
+    this.pauseEl.className = 'pf-modal-backdrop';
+    this.pauseEl.style.zIndex = '35';
     this.pauseEl.innerHTML = `
-      <div class="comic-plate" style="padding:22px 26px;max-width:380px;width:100%;display:flex;flex-direction:column;gap:10px;text-align:center;">
-        <h2 style="margin:0 0 4px;font-family:'Bangers',sans-serif;font-size:40px;color:#ffd83b;text-shadow:3px 3px 0 #0e1220;">PAUSED</h2>
-        <button id="pause-resume" class="comic-btn" style="padding:10px;font-size:20px;background:#227438;color:#fff;">RESUME GAME</button>
-        <button id="pause-settings" class="comic-btn" style="padding:10px;font-size:20px;background:#1d3560;color:#ffd83b;">SETTINGS &amp; BODY CONTROL</button>
-        <button id="pause-restart" class="comic-btn" style="padding:10px;font-size:20px;background:#1868e0;color:#fff;">RESTART MISSION</button>
-        <button id="pause-touch" class="comic-btn" style="padding:10px;font-size:18px;background:#263052;color:#fff;">TOUCH PAD: AUTO</button>
-        <button id="pause-controls" class="comic-btn" style="padding:10px;font-size:18px;background:#263052;color:#fff;">CONTROLS GUIDE</button>
-        <button id="pause-full" class="comic-btn" style="padding:10px;font-size:18px;background:#263052;color:#fff;">TOGGLE FULLSCREEN</button>
-        <button id="pause-menu" class="comic-btn" style="padding:10px;font-size:20px;background:#f6b818;color:#0e1220;">MAIN MENU</button>
+      <div class="pf-modal-card" style="padding:24px 26px;max-width:400px;display:flex;flex-direction:column;gap:10px;text-align:center;">
+        <h2 class="pf-modal-title" style="font-size:40px;margin-bottom:4px;">PAUSED</h2>
+        <button id="pause-resume" class="pf-btn pf-btn-display pf-btn-emerald" style="padding:12px;font-size:23px;">Resume Game</button>
+        <button id="pause-settings" class="pf-btn pf-btn-glass-gold" style="padding:11px;font-size:13px;">${ICON_SETTINGS}<span>Settings, Sky &amp; Body Control</span></button>
+        <button id="pause-restart" class="pf-btn pf-btn-blue" style="padding:11px;font-size:13px;">Restart Mission</button>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <button id="pause-touch" class="pf-btn pf-btn-glass" style="padding:10px 8px;font-size:11.5px;">Touch: Auto</button>
+          <button id="pause-controls" class="pf-btn pf-btn-glass" style="padding:10px 8px;font-size:11.5px;">Controls Guide</button>
+        </div>
+        <button id="pause-full" class="pf-btn pf-btn-glass" style="padding:10px;font-size:12px;">${ICON_MAX}<span>Toggle Fullscreen</span></button>
+        <button id="pause-menu" class="pf-btn pf-btn-gold" style="padding:11px;font-size:13px;margin-top:2px;">Main Menu</button>
         ${
           desktop
-            ? `<button id="pause-quit" class="comic-btn" style="padding:10px;font-size:18px;background:#e52521;color:#fff;">QUIT TO DESKTOP</button>`
+            ? `<button id="pause-quit" class="pf-btn pf-btn-danger" style="padding:10px;font-size:12.5px;">Quit to Desktop</button>`
             : ''
         }
       </div>
@@ -548,35 +690,37 @@ export class GameUI {
     this.pauseEl.querySelector('#pause-menu')!.addEventListener('click', () => this.cb.onReturnToMenu());
     this.pauseEl.querySelector('#pause-quit')?.addEventListener('click', () => this.cb.onQuitApp());
 
+    // =====================================================================
     // ONLINE CO-OP MODAL
+    // =====================================================================
     this.coopEl = document.createElement('div');
-    this.coopEl.className = 'comic-plate';
+    this.coopEl.className = 'pf-modal-card';
     this.coopEl.style.cssText =
-      'display:none;position:fixed;top:76px;right:16px;width:min(380px,calc(100vw - 32px));padding:14px;pointer-events:auto;z-index:25;';
+      'display:none;position:fixed;top:76px;right:16px;width:min(392px,calc(100vw - 32px));padding:16px 18px;pointer-events:auto;z-index:25;';
     this.coopEl.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-        <span style="font-family:'Bangers',sans-serif;font-size:22px;color:#ffd83b;">ONLINE CO-OP (NO SPLIT-SCREEN)</span>
-        <button id="coop-close" class="comic-btn" style="padding:3px 10px;min-height:36px;font-size:14px;background:#e52521;color:#fff;">CLOSE</button>
+      <div class="pf-modal-header" style="padding-bottom:10px;margin-bottom:10px;">
+        <span style="font-family:'Bangers',sans-serif;font-size:24px;letter-spacing:0.05em;color:#ffd84a;">ONLINE CO-OP</span>
+        <button id="coop-close" class="pf-btn pf-btn-danger" style="min-height:36px;padding:4px 11px;font-size:11px;">${ICON_CLOSE}<span>Close</span></button>
       </div>
-      <div id="coop-status" style="font-family:'ChakraPetch',sans-serif;font-size:12px;color:#9de1ff;margin-bottom:6px;">Status: Offline</div>
-      <div style="font-size:11px;color:#b8c7ee;margin-bottom:8px;line-height:1.35;">
-        Solo &amp; 2P Split-Screen work 100% offline. Online Co-op connects two separate screens over Internet or Wi-Fi/LAN.
+      <div id="coop-status" style="font-family:'ChakraPetch',sans-serif;font-size:12px;color:#52e8ff;margin-bottom:6px;">Status: Offline</div>
+      <div style="font-size:12px;color:#adc0e6;margin-bottom:10px;line-height:1.4;">
+        Connect two separate screens over Internet or Wi-Fi/LAN without split-screen.
       </div>
-      <button id="coop-tab" class="comic-btn" style="width:100%;padding:8px;font-size:15px;background:#1868e0;color:#fff;margin-bottom:8px;">
-        SAME-DEVICE WINDOW LINK
+      <button id="coop-tab" class="pf-btn pf-btn-blue" style="width:100%;padding:9px;font-size:12px;margin-bottom:8px;">
+        Same-Device Window Link
       </button>
-      <div style="display:flex;gap:6px;margin-bottom:6px;">
-        <button id="coop-host" class="comic-btn" style="flex:1;padding:6px;font-size:14px;background:#227438;color:#fff;">1. HOST INVITE</button>
-        <button id="coop-join" class="comic-btn" style="flex:1;padding:6px;font-size:14px;background:#f0649e;color:#fff;">2. JOIN CODE</button>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+        <button id="coop-host" class="pf-btn pf-btn-emerald" style="padding:8px;font-size:11.5px;">1. Host Invite</button>
+        <button id="coop-join" class="pf-btn pf-btn-magenta" style="padding:8px;font-size:11.5px;">2. Join Code</button>
       </div>
-      <textarea id="coop-input" rows="3" placeholder="Paste Friend Invite or Reply Code here..." style="width:100%;background:#0b0f1c;color:#fff;border:2px solid #2e3b64;border-radius:8px;padding:6px;font-size:11px;font-family:monospace;resize:none;user-select:text;-webkit-user-select:text;"></textarea>
-      <div style="display:flex;gap:6px;margin-top:6px;">
-        <button id="coop-copy" class="comic-btn" style="padding:7px 12px;font-size:14px;background:#263052;color:#fff;">COPY</button>
-        <button id="coop-apply" class="comic-btn" style="flex:1;padding:7px;font-size:15px;background:#f6b818;color:#0e1220;">
-          3. CONNECT WITH REPLY
+      <textarea id="coop-input" rows="3" placeholder="Paste Friend Invite or Reply Code here..." style="width:100%;background:rgba(6,10,24,0.86);color:#eef4ff;border:1px solid rgba(164,206,255,0.24);border-radius:10px;padding:8px 10px;font-size:11px;font-family:monospace;resize:none;user-select:text;-webkit-user-select:text;"></textarea>
+      <div style="display:flex;gap:8px;margin-top:8px;">
+        <button id="coop-copy" class="pf-btn pf-btn-glass" style="padding:8px 14px;font-size:12px;">Copy</button>
+        <button id="coop-apply" class="pf-btn pf-btn-gold" style="flex:1;padding:8px;font-size:12px;">
+          3. Connect Reply
         </button>
       </div>
-      <div id="coop-feedback" style="margin-top:6px;font-family:'ChakraPetch',sans-serif;font-size:11px;color:#ffd83b;min-height:15px;"></div>
+      <div id="coop-feedback" style="margin-top:8px;font-family:'ChakraPetch',sans-serif;font-size:11px;color:#ffd84a;min-height:15px;"></div>
     `;
     this.root.appendChild(this.coopEl);
 
@@ -604,7 +748,7 @@ export class GameUI {
         fb.textContent = 'Code copied to clipboard.';
       } catch {
         ta.select();
-        fb.style.color = '#ffd83b';
+        fb.style.color = '#ffd84a';
         fb.textContent = 'Selected code — press Ctrl+C to copy.';
       }
     });
@@ -620,7 +764,7 @@ export class GameUI {
           fb.style.color = '#78ff9b';
           fb.textContent = 'Invite Code copied. Send it to your friend, then paste their Reply Code.';
         } catch {
-          fb.style.color = '#ffd83b';
+          fb.style.color = '#ffd84a';
           fb.textContent = 'Invite Code ready. Copy and send it to your friend.';
         }
       } catch (err) {
@@ -640,7 +784,7 @@ export class GameUI {
           fb.style.color = '#78ff9b';
           fb.textContent = 'Reply Code copied. Send it back to the Host.';
         } catch {
-          fb.style.color = '#ffd83b';
+          fb.style.color = '#ffd84a';
           fb.textContent = 'Reply Code ready. Copy and send it back to the Host.';
         }
       } catch (err) {
@@ -661,17 +805,19 @@ export class GameUI {
       }
     });
 
-    // GAMEOVER / VICTORY OVERLAY
+    // =====================================================================
+    // GAME OVER / VICTORY MODAL
+    // =====================================================================
     this.gameoverEl = document.createElement('div');
-    this.gameoverEl.style.cssText =
-      'display:none;position:fixed;inset:0;align-items:center;justify-content:center;background:rgba(10,15,32,0.82);pointer-events:auto;z-index:30;padding:16px;';
+    this.gameoverEl.className = 'pf-modal-backdrop';
+    this.gameoverEl.style.zIndex = '30';
     this.gameoverEl.innerHTML = `
-      <div class="comic-plate" style="padding:26px 30px;text-align:center;max-width:440px;width:100%;">
-        <h2 id="go-title" style="margin:0;font-family:'Bangers',sans-serif;font-size:48px;color:#ffd83b;text-shadow:3px 3px 0 #0e1220;">TOWN SAVED</h2>
-        <p id="go-stats" class="tabular" style="margin:10px 0 18px;font-size:16px;color:#eef3ff;"></p>
+      <div class="pf-modal-card" style="padding:28px 30px;text-align:center;max-width:450px;">
+        <h2 id="go-title" class="pf-modal-title" style="font-size:48px;">TOWN SAVED</h2>
+        <p id="go-stats" class="tabular" style="margin:12px 0 22px;font-size:15px;color:#dce8ff;line-height:1.5;"></p>
         <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
-          <button id="btn-replay" class="comic-btn" style="padding:12px 24px;font-size:22px;background:#e52521;color:#fff;">PLAY AGAIN</button>
-          <button id="btn-go-menu" class="comic-btn" style="padding:12px 20px;font-size:22px;background:#263052;color:#ffd83b;">MAIN MENU</button>
+          <button id="btn-replay" class="pf-btn pf-btn-display pf-btn-hero" style="padding:12px 26px;font-size:23px;">Play Again</button>
+          <button id="btn-go-menu" class="pf-btn pf-btn-glass-gold" style="padding:12px 22px;font-size:13px;">Main Menu</button>
         </div>
       </div>
     `;
@@ -682,6 +828,13 @@ export class GameUI {
 
   private syncCoopVisibility(): void {
     this.coopEl.style.display = this.coopOpen ? 'block' : 'none';
+  }
+
+  private syncPillSwitch(btn: HTMLButtonElement | null, checked: boolean): void {
+    if (!btn) return;
+    btn.setAttribute('aria-checked', String(checked));
+    const lbl = btn.querySelector('.pf-switch-label');
+    if (lbl) lbl.textContent = checked ? 'ON' : 'OFF';
   }
 
   private renderClashOverlay(s: HudSnapshot): void {
@@ -695,7 +848,6 @@ export class GameUI {
 
     this.clashEl.style.display = 'block';
 
-    // Trigger brief shake animation when wrongCount increments
     if (clash.wrongCount > this.lastClashWrongCount) {
       this.lastClashWrongCount = clash.wrongCount;
       this.clashEl.classList.remove('shake');
@@ -714,7 +866,7 @@ export class GameUI {
     const rem = secs % 60;
     const timerText = this.clashEl.querySelector('#clash-timer-text') as HTMLElement;
     timerText.textContent = `${m}:${rem < 10 ? '0' : ''}${rem}`;
-    timerText.style.color = secs <= 15 ? '#ff4d6d' : secs <= 30 ? '#ffd83b' : '#78ff9b';
+    timerText.style.color = secs <= 15 ? '#ff4d6d' : secs <= 30 ? '#ffd84a' : '#62ff8c';
 
     const pct = Math.max(0, Math.min(100, (clash.timeRemaining / clash.duration) * 100));
     const timerBar = this.clashEl.querySelector('#clash-timer-bar') as HTMLElement;
@@ -723,8 +875,8 @@ export class GameUI {
       secs <= 15
         ? 'linear-gradient(90deg,#ff3b5c,#ff7b29)'
         : secs <= 30
-          ? 'linear-gradient(90deg,#f59e0b,#ffd83b)'
-          : 'linear-gradient(90deg,#2ec46a,#38e8ff)';
+          ? 'linear-gradient(90deg,#f59e0b,#ffd84a)'
+          : 'linear-gradient(90deg,#2ec46a,#52e8ff)';
 
     (this.clashEl.querySelector('#clash-zord-hp') as HTMLElement).textContent =
       `MEGA ZORD: ${Math.max(0, Math.round(s.giantHp))}/${s.giantMaxHp} HP`;
@@ -735,12 +887,11 @@ export class GameUI {
     fbEl.textContent = clash.lastFeedback;
     fbEl.style.color =
       clash.lastFeedbackKind === 'win'
-        ? '#78ff9b'
+        ? '#62ff8c'
         : clash.lastFeedbackKind === 'wrong' || clash.lastFeedbackKind === 'timeout'
           ? '#ff6b81'
-          : '#ffd83b';
+          : '#ffd84a';
 
-    // Re-render interactive body only when question/slots/status change (never mid-click!)
     const bodyKey =
       clash.kind === 'math' && clash.math
         ? `math|${clash.bossId}|${clash.math.catCount}|${clash.math.operator}|${clash.math.monsterCount}|${clash.status}`
@@ -766,14 +917,14 @@ export class GameUI {
           <div class="clash-head-grid">${catIcons}</div>
           <div class="tabular" style="font-family:'ChakraPetch',sans-serif;font-size:12px;color:#ffb43b;">${q.catCount} CAT ${q.catCount === 1 ? 'HEAD' : 'HEADS'}</div>
         </div>
-        <div style="font-family:'Bangers',sans-serif;font-size:48px;color:#ffffff;text-shadow:3px 3px 0 #0e1220;padding:0 4px;">
+        <div style="font-family:'Bangers',sans-serif;font-size:48px;color:#ffffff;padding:0 4px;">
           ${q.operator === '-' ? '−' : '+'}
         </div>
         <div class="clash-head-group">
           <div class="clash-head-grid">${monsterIcons}</div>
           <div class="tabular" style="font-family:'ChakraPetch',sans-serif;font-size:12px;color:#a8ff3e;">${q.monsterCount} MONSTER ${q.monsterCount === 1 ? 'HEAD' : 'HEADS'}</div>
         </div>
-        <div style="font-family:'Bangers',sans-serif;font-size:44px;color:#ffd83b;text-shadow:3px 3px 0 #0e1220;padding:0 4px;">
+        <div style="font-family:'Bangers',sans-serif;font-size:44px;color:#ffd84a;padding:0 4px;">
           = ?
         </div>
       `;
@@ -784,12 +935,11 @@ export class GameUI {
       grid.style.marginTop = '10px';
       q.choices.forEach((choice, idx) => {
         const btn = document.createElement('button');
-        btn.className = 'comic-btn clash-choice-btn tabular';
+        btn.className = `pf-btn clash-choice-btn tabular ${CHOICE_BTN_CLASSES[idx % CHOICE_BTN_CLASSES.length]}`;
         btn.dataset.choice = String(choice);
-        btn.style.background = CHOICE_COLORS[idx % CHOICE_COLORS.length];
         btn.disabled = clash.status !== 'active';
         btn.setAttribute('aria-label', `Answer ${choice}`);
-        btn.innerHTML = `<span style="position:absolute;top:4px;left:8px;font-family:'ChakraPetch',sans-serif;font-size:11px;opacity:0.85;">${idx + 1}</span><span>${choice}</span>`;
+        btn.innerHTML = `<span class="pf-kbd" style="position:absolute;top:6px;left:8px;">${idx + 1}</span><span>${choice}</span>`;
         btn.addEventListener('click', () => this.cb.onClashMathAnswer(choice));
         grid.appendChild(btn);
       });
@@ -812,7 +962,6 @@ export class GameUI {
       hint.textContent = `HINT: ${w.hint.toUpperCase()} — CLICK LETTERS TO FILL THE SPOTS!`;
       rightCol.appendChild(hint);
 
-      // Open Letter Slots
       const slotsRow = document.createElement('div');
       slotsRow.className = 'clash-word-slots';
       w.slots.forEach((tileId, slotIdx) => {
@@ -830,12 +979,11 @@ export class GameUI {
       });
       rightCol.appendChild(slotsRow);
 
-      // Clickable Letter Bank + Clear Button
       const bankRow = document.createElement('div');
       bankRow.className = 'clash-tile-bank';
       w.tiles.forEach((tile) => {
         const tileBtn = document.createElement('button');
-        tileBtn.className = `comic-btn clash-tile-btn${tile.used ? ' used' : ''}`;
+        tileBtn.className = `pf-btn pf-btn-blue clash-tile-btn${tile.used ? ' used' : ''}`;
         tileBtn.dataset.tileId = String(tile.id);
         tileBtn.dataset.letter = tile.letter;
         tileBtn.disabled = clash.status !== 'active' || tile.used;
@@ -846,9 +994,9 @@ export class GameUI {
       });
 
       const clearBtn = document.createElement('button');
-      clearBtn.className = 'comic-btn';
-      clearBtn.style.cssText = 'padding:0 14px;height:58px;font-size:17px;background:#3a4668;color:#ffd83b;';
-      clearBtn.textContent = 'CLEAR';
+      clearBtn.className = 'pf-btn pf-btn-glass-gold';
+      clearBtn.style.cssText = 'padding:0 14px;height:58px;font-size:13px;';
+      clearBtn.textContent = 'Clear';
       clearBtn.disabled = clash.status !== 'active';
       clearBtn.addEventListener('click', () => this.cb.onClashWordClear());
       bankRow.appendChild(clearBtn);
@@ -860,7 +1008,6 @@ export class GameUI {
   }
 
   public update(s: HudSnapshot): void {
-    // Keep body data-state synced for accessibility and automated testing
     document.body.dataset.state = s.screen === 'playing' && s.paused ? 'paused' : s.screen;
 
     if (s.screen !== this.lastScreen) {
@@ -876,22 +1023,34 @@ export class GameUI {
 
     this.pauseEl.style.display = s.screen === 'playing' && s.paused ? 'flex' : 'none';
     const touchLabel =
-      s.touchMode === 'auto' ? 'TOUCH PAD: AUTO' : s.touchMode === 'on' ? 'TOUCH PAD: ON' : 'TOUCH PAD: OFF';
+      s.touchMode === 'auto' ? 'Touch: Auto' : s.touchMode === 'on' ? 'Touch: On' : 'Touch: Off';
     (this.pauseEl.querySelector('#pause-touch') as HTMLElement).textContent = touchLabel;
 
-    // Sync Settings Modal toggles
-    const bodyToggle = this.settingsEl.querySelector('#setting-body-toggle') as HTMLButtonElement;
-    bodyToggle.setAttribute('aria-checked', String(s.bodyControl.enabled));
-    bodyToggle.textContent = s.bodyControl.enabled ? 'ON' : 'OFF';
+    // Sync Day-Night segmented controls & clock across Title, Settings, and HUD
+    const dn = s.dayNight;
+    const skyClockStr = `${dn.timeLabel} · ${dn.phaseLabel}`;
+    const titleSkyClock = this.titleEl.querySelector('#title-sky-clock');
+    if (titleSkyClock) titleSkyClock.textContent = skyClockStr;
+    const settingSkyClock = this.settingsEl.querySelector('#setting-sky-clock');
+    if (settingSkyClock) settingSkyClock.textContent = skyClockStr;
 
-    const soundToggle = this.settingsEl.querySelector('#setting-sound-toggle') as HTMLButtonElement;
-    soundToggle.setAttribute('aria-checked', String(!s.muted));
-    soundToggle.textContent = s.muted ? 'OFF' : 'ON';
+    this.root.querySelectorAll<HTMLButtonElement>('[data-sky-mode]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.skyMode === dn.mode));
+    });
 
+    // Sync Settings Modal pill switches
+    this.syncPillSwitch(
+      this.settingsEl.querySelector('#setting-body-toggle') as HTMLButtonElement | null,
+      s.bodyControl.enabled
+    );
+    this.syncPillSwitch(
+      this.settingsEl.querySelector('#setting-sound-toggle') as HTMLButtonElement | null,
+      !s.muted
+    );
     const settingTouchBtn = this.settingsEl.querySelector('#setting-touch-cycle') as HTMLElement;
     settingTouchBtn.textContent = s.touchMode.toUpperCase();
 
-    // Sync Mega Zord Body Control PIP HUD (shown when Body Control is enabled in Mega Zord mode & not in Clash QTE)
+    // Sync Mega Zord Body Control PIP HUD
     const showBodyPip =
       s.screen === 'playing' &&
       !s.paused &&
@@ -908,11 +1067,11 @@ export class GameUI {
       const bc = s.bodyControl;
       if (bc.status === 'active') {
         stEl.textContent = bc.tracking ? (bc.calibrated ? 'TRACKING' : 'CALIBRATING') : 'SEARCHING';
-        stEl.style.color = bc.tracking ? '#78ff9b' : '#ffd83b';
+        stEl.style.color = bc.tracking ? '#62ff8c' : '#ffd84a';
         gEl.textContent = bc.gestureLabel;
       } else if (bc.status === 'starting' || bc.status === 'loading_model') {
         stEl.textContent = 'STARTING';
-        stEl.style.color = '#ffd83b';
+        stEl.style.color = '#ffd84a';
         gEl.textContent = bc.statusText;
       } else {
         stEl.textContent = bc.status === 'denied' ? 'BLOCKED' : 'NO CAM';
@@ -923,11 +1082,9 @@ export class GameUI {
       walkBar.style.width = `${Math.round(Math.max(0, Math.min(1, bc.walkSpeed)) * 100)}%`;
       const tPct = Math.round(Math.min(1, Math.abs(bc.turnRate)) * 50);
       if (bc.turnRate >= 0) {
-        // Turn Left -> fill left from center
         turnBar.style.left = `${50 - tPct}%`;
         turnBar.style.width = `${tPct}%`;
       } else {
-        // Turn Right -> fill right from center
         turnBar.style.left = '50%';
         turnBar.style.width = `${tPct}%`;
       }
@@ -936,23 +1093,20 @@ export class GameUI {
     const titleMuteBtn = this.titleEl.querySelector('#title-btn-mute') as HTMLElement;
     titleMuteBtn.innerHTML = s.muted ? ICON_VOLUME_OFF : ICON_VOLUME_ON;
 
-    // Unified full-screen during Giant Robot & its cinematics
     const isUnifiedFullScreen = s.giantSequence !== 'none';
     this.splitDividerEl.style.display =
       s.screen === 'playing' && s.mode === 'split' && !isUnifiedFullScreen ? 'block' : 'none';
 
-    // Cinematic banner
     if (s.screen === 'playing' && (s.giantSequence === 'combining' || s.giantSequence === 'breaking')) {
       this.cinemaBannerEl.style.display = 'block';
       this.cinemaBannerEl.textContent =
         s.giantSequence === 'combining'
           ? 'MEGA ZORD COMBINING!'
-          : 'BREAKING APART INTO ANIMAL MECHS';
+          : 'BREAKING APART INTO ANIMAL ZORDS';
     } else {
       this.cinemaBannerEl.style.display = 'none';
     }
 
-    // P2 Gunner Reticle
     if (s.screen === 'playing' && s.reticle && s.reticle.visible && !s.clash) {
       this.reticleEl.style.display = 'block';
       this.reticleEl.style.left = `${s.reticle.x}px`;
@@ -963,12 +1117,12 @@ export class GameUI {
 
     const ctrlSummary =
       s.controllers.length > 0
-        ? `CONTROLLERS: ${s.controllers.map((c) => `P${c.slot} ${c.label}`).join(' • ')}`
+        ? `CONTROLLERS: ${s.controllers.map((c) => `P${c.slot} ${c.label}`).join(' · ')}`
         : '';
 
     const titleCtrl = this.titleEl.querySelector('#title-controllers') as HTMLElement;
     if (titleCtrl) {
-      titleCtrl.textContent = ctrlSummary || 'Supports Keyboard, Touch, and up to 4 PS5 / Xbox Controllers';
+      titleCtrl.textContent = ctrlSummary || 'Keyboard, Touch & up to 4 PS5 / Xbox Controllers';
     }
 
     const bestEl = this.titleEl.querySelector('#title-best') as HTMLElement;
@@ -976,7 +1130,6 @@ export class GameUI {
       bestEl.textContent = s.bestScore > 0 ? `BEST SCORE: ${s.bestScore}` : '';
     }
 
-    // Render Strength Lock Clash QTE Overlay
     this.renderClashOverlay(s);
 
     if (s.screen === 'gameover') {
@@ -984,7 +1137,7 @@ export class GameUI {
         ? 'POWER FRIENDS VICTORY'
         : 'RECHARGE AND RETRY';
       (this.gameoverEl.querySelector('#go-stats') as HTMLElement).textContent =
-        `Final Score: ${s.score}  •  Citizens Rescued: ${s.rescued}/${s.totalCitizens}  •  Monsters Defeated: ${s.enemiesDefeated}`;
+        `Score ${s.score} · Citizens Rescued ${s.rescued}/${s.totalCitizens} · Monsters Defeated ${s.enemiesDefeated}`;
       return;
     }
 
@@ -999,9 +1152,12 @@ export class GameUI {
     }
 
     const spec1 = CAT_SPECS[s.p1.catId];
+    const p1Card = this.hudEl.querySelector('#hud-p1-card') as HTMLElement;
+    p1Card.style.setProperty('--hero-accent', s.giantActive ? '#ffd84a' : spec1.colorHex);
+
     const p1Name = this.hudEl.querySelector('#hud-p1-name') as HTMLElement;
     p1Name.textContent = s.giantActive ? 'MEGA ZORD' : spec1.name.toUpperCase();
-    p1Name.style.color = s.giantActive ? '#ffd83b' : spec1.colorHex;
+    p1Name.style.color = s.giantActive ? '#ffd84a' : HUD_HERO_TEXT_HEX[s.p1.catId];
 
     const p1Form = this.hudEl.querySelector('#hud-p1-form') as HTMLElement;
     p1Form.textContent = s.giantActive
@@ -1023,12 +1179,19 @@ export class GameUI {
       hpPct <= 25
         ? 'linear-gradient(90deg,#ff3b5c,#ff7b29)'
         : hpPct <= 55
-          ? 'linear-gradient(90deg,#f59e0b,#ffd83b)'
-          : 'linear-gradient(90deg,#24c95b,#62ff8c)';
+          ? 'linear-gradient(90deg,#f59e0b,#ffd84a)'
+          : 'linear-gradient(90deg,#1fc762,#62ff96)';
 
     (this.hudEl.querySelector('#hud-score') as HTMLElement).textContent = `SCORE ${s.score}`;
     (this.hudEl.querySelector('#hud-rescue') as HTMLElement).textContent = `RESCUE ${s.rescued}/${s.totalCitizens}`;
     (this.hudEl.querySelector('#hud-lives') as HTMLElement).textContent = `LIVES ${s.lives}`;
+
+    const isNightPhase = dn.phase === 'night' || dn.phase === 'twilight';
+    const clockIcon = this.hudEl.querySelector('#hud-clock-icon') as HTMLElement;
+    const clockText = this.hudEl.querySelector('#hud-clock-text') as HTMLElement;
+    clockIcon.innerHTML = isNightPhase ? ICON_MOON : ICON_SUN;
+    clockIcon.style.color = isNightPhase ? '#8cc8ff' : dn.phase === 'sunset' || dn.phase === 'dawn' ? '#ffb35c' : '#ffd84a';
+    clockText.textContent = skyClockStr;
 
     const objEl = this.hudEl.querySelector('#hud-objective') as HTMLElement;
     if (s.clash) {
@@ -1038,15 +1201,15 @@ export class GameUI {
       if (s.giantActive) {
         if (s.mode === 'split') {
           objEl.textContent =
-            `CO-OP MEGA ZORD • Battle Giant Monsters to 10 HP for Final Lock • Laser: ${s.laserCooldown <= 0 ? 'READY' : s.laserCooldown.toFixed(1) + 's'}`;
+            `CO-OP MEGA ZORD · Giant Bosses to 10 HP for Final Lock · Laser: ${s.laserCooldown <= 0 ? 'READY' : s.laserCooldown.toFixed(1) + 's'}`;
         } else {
           objEl.textContent =
-            'BATTLE GIANT MONSTERS TO 10 HP FOR FINAL STRENGTH LOCK! • [F] Laser/Punch';
+            'Bring Giant Monsters to 10 HP for Final Lock · [F] Chest Laser';
         }
       } else if (s.p1.form === 'mech') {
-        objEl.textContent = `${spec1.mechName} • Press [G] to Unite Mega Zord vs Giant Math & Word Monsters`;
+        objEl.textContent = `${spec1.mechName} · Press [G] to Unite Mega Zord vs Giant Monsters`;
       } else {
-        objEl.textContent = 'Press [G] to Unite Mega Zord & defeat Giant Math & Word Monsters!';
+        objEl.textContent = 'Press [G] to Unite Mega Zord & defeat Giant Math & Word Monsters';
       }
     }
 
@@ -1056,25 +1219,25 @@ export class GameUI {
       const isFinisherReady =
         (s.bossKind === 'math_boss' || s.bossKind === 'word_boss') && s.bossHp <= 10;
       const bn = this.hudEl.querySelector('#hud-boss-name') as HTMLElement;
-      bn.textContent = isFinisherReady ? `${s.bossName} • FINAL LOCK READY!` : s.bossName;
+      bn.textContent = isFinisherReady ? `${s.bossName} · FINAL LOCK READY!` : s.bossName;
       bn.style.color = isFinisherReady
         ? '#ff5a36'
         : s.bossKind === 'math_boss'
           ? '#a8ff3e'
           : s.bossKind === 'word_boss'
-            ? '#ffd83b'
-            : '#ff6bff';
+            ? '#ffd84a'
+            : '#ff70e0';
       (this.hudEl.querySelector('#hud-boss-hp-num') as HTMLElement).textContent = isFinisherReady
         ? '10 HP — HIT TO FINISH!'
         : `${Math.max(0, Math.round(s.bossHp))} / ${s.bossMaxHp}`;
       const bh = this.hudEl.querySelector('#hud-boss-hp') as HTMLElement;
       bh.style.width = `${Math.max(isFinisherReady ? 4 : 0, (s.bossHp / s.bossMaxHp) * 100)}%`;
       bh.style.background = isFinisherReady
-        ? 'linear-gradient(90deg,#ff3b5c,#ffd83b)'
+        ? 'linear-gradient(90deg,#ff3b5c,#ffd84a)'
         : s.bossKind === 'math_boss'
           ? 'linear-gradient(90deg,#7c3aed,#a8ff3e)'
           : s.bossKind === 'word_boss'
-            ? 'linear-gradient(90deg,#ea580c,#ffd83b)'
+            ? 'linear-gradient(90deg,#ea580c,#ffd84a)'
             : 'linear-gradient(90deg,#ff3b7f,#c73bff)';
     } else {
       bossWrap.style.display = 'none';
@@ -1110,7 +1273,7 @@ export class GameUI {
           ? 'SHIELD'
           : 'WEAPONS'
         : s.p2.form === 'mech'
-          ? 'MECH'
+          ? 'ZORD'
           : s.p2.form === 'hero'
             ? 'HERO'
             : 'KITTY';
@@ -1119,59 +1282,63 @@ export class GameUI {
         (s.p2.hp / s.p2.maxHp) * 100
       )}%`;
       (this.hudEl.querySelector('#hud-p2-controls') as HTMLElement).textContent = s.giantActive
-        ? 'Arrows/Pad2 Aim • I/RT Laser • U Missiles • O Shield'
-        : 'Arrows/Pad2 • I Atk • U Morph • O Mech • P Cat';
+        ? 'Arrows/Pad2 Aim · I/RT Laser · U Missiles · O Shield'
+        : 'Arrows/Pad2 · I Atk · U Morph · O Zord · P Cat';
     } else {
       p2Card.style.display = 'none';
     }
 
-    // Hide bottom bar during cinematics or active Strength Lock QTE
     const bottomWrap = this.hudEl.querySelector('#hud-bottom-wrap') as HTMLElement;
     bottomWrap.style.display =
       s.giantSequence === 'combining' || s.giantSequence === 'breaking' || !!s.clash ? 'none' : 'flex';
 
-    // Co-op Giant Robot control bar
     const coopGiantBar = this.hudEl.querySelector('#hud-coop-giant-bar') as HTMLElement;
     coopGiantBar.style.display = s.giantActive && s.mode === 'split' ? 'block' : 'none';
 
-    // Action button labels
-    (this.hudEl.querySelector('#btn-act-morph') as HTMLElement).textContent =
-      s.p1.form === 'kitty' ? '[M] MORPH UP' : '[M] KITTY FORM';
-    (this.hudEl.querySelector('#btn-act-mech') as HTMLElement).textContent =
-      s.giantActive ? '[Z] MISSILES' : s.p1.form === 'mech' ? '[Z] EXIT MECH' : '[Z] CALL MECH';
-    const giantBtn = this.hudEl.querySelector('#btn-act-giant') as HTMLElement;
-    giantBtn.textContent = s.giantActive ? '[G] BREAK APART' : '[G] UNITE MEGA ZORD';
-    giantBtn.style.background = s.giantActive ? '#d97706' : '#e52521';
-    (this.hudEl.querySelector('#btn-act-atk') as HTMLElement).textContent = s.giantActive
-      ? s.mode === 'split'
-        ? '[F] GIANT PUNCH'
-        : '[F] CHEST LASER'
-      : '[F] ATTACK';
+    // Action button dynamic labels (preserving clean keycaps!)
+    (this.hudEl.querySelector('#btn-act-morph .act-label') as HTMLElement).textContent =
+      s.p1.form === 'kitty' ? 'Morph Up' : 'Kitty Form';
+    (this.hudEl.querySelector('#btn-act-mech .act-label') as HTMLElement).textContent =
+      s.giantActive ? 'Missiles' : s.p1.form === 'mech' ? 'Exit Zord' : 'Call Zord';
 
-    // Squad bar occupancy
+    const giantBtn = this.hudEl.querySelector('#btn-act-giant') as HTMLElement;
+    (giantBtn.querySelector('.act-label') as HTMLElement).textContent =
+      s.giantActive ? 'Break Apart' : 'Unite Mega Zord';
+    giantBtn.classList.toggle('pf-btn-amber', s.giantActive);
+    giantBtn.classList.toggle('pf-btn-hero', !s.giantActive);
+
+    (this.hudEl.querySelector('#btn-act-atk .act-label') as HTMLElement).textContent = s.giantActive
+      ? s.mode === 'split'
+        ? 'Giant Punch'
+        : 'Chest Laser'
+      : 'Attack';
+
+    // Squad bar occupancy & active styling
     CAT_ORDER.forEach((catId, idx) => {
       const btn = this.hudEl.querySelector(`#squad-btn-${catId}`) as HTMLButtonElement;
+      const lbl = btn.querySelector('.sq-label') as HTMLElement;
       const occ = s.occupants[catId];
       const form = s.catForms[catId];
-      const formTag = form === 'mech' ? ' [M]' : form === 'hero' ? ' [H]' : '';
+      const formTag = form === 'mech' ? ' · Z' : form === 'hero' ? ' · H' : '';
       const spec = CAT_SPECS[catId];
       const short = spec.name.split(' ')[0].toUpperCase();
+      btn.classList.toggle('is-active', occ === 'p1');
       if (occ === 'p1') {
-        btn.textContent = `P1 ${short}${formTag}`;
+        lbl.textContent = `P1 ${short}${formTag}`;
         btn.disabled = false;
-        btn.style.outline = '3px solid #ffffff';
+        btn.style.borderColor = spec.colorHex;
       } else if (occ === 'p2') {
-        btn.textContent = `P2 ${short}${formTag}`;
+        lbl.textContent = `P2 ${short}${formTag}`;
         btn.disabled = true;
-        btn.style.outline = '2px solid #40bfff';
+        btn.style.borderColor = '#52e8ff';
       } else if (occ === 'remote') {
-        btn.textContent = `NET ${short}${formTag}`;
+        lbl.textContent = `NET ${short}${formTag}`;
         btn.disabled = true;
-        btn.style.outline = '2px solid #78ff9b';
+        btn.style.borderColor = '#62ff8c';
       } else {
-        btn.textContent = `${idx + 1} ${short}${formTag}`;
+        lbl.textContent = `${idx + 1} ${short}${formTag}`;
         btn.disabled = false;
-        btn.style.outline = form === 'mech' ? '2px solid #78ff9b' : 'none';
+        btn.style.borderColor = form === 'mech' ? 'rgba(98,255,140,0.55)' : 'rgba(255,255,255,0.18)';
       }
     });
   }

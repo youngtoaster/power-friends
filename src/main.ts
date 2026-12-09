@@ -85,6 +85,15 @@ import {
   AMBIENT_STROLL_ROUTES,
   sampleAmbientCitizenRoute,
 } from './npcOverhaulLogic';
+import {
+  DAY_NIGHT_PRESET_HOURS,
+  advanceDayNight,
+  createDayNightState,
+  normalizeHours,
+  sampleDayNight,
+  type DayNightMode,
+  type DayNightSample,
+} from './dayNightCycle';
 
 // Enable BVH accelerated raycasting
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -132,17 +141,16 @@ const ComicGradeShader = {
       ) * 0.25;
       col = clamp(col + (col - blur) * 0.14, 0.0, 1.25);
 
-      // Luminous Pixar/Spider-Verse color harmony: crisp saturation + warm-sun / deep-azure split toning
+      // Balanced comfortable Pixar color harmony without highlight glare
       float lum = dot(col, vec3(0.299, 0.587, 0.114));
-      col = mix(vec3(lum), col, 1.15);
-      vec3 coolShadow = vec3(0.93, 0.96, 1.06);
-      vec3 warmHigh = vec3(1.03, 1.005, 0.945);
-      col *= mix(coolShadow, warmHigh, smoothstep(0.18, 0.82, lum));
-      // Clean filmic contrast without clipping sunlit highlights
-      col = clamp((col - 0.5) * 1.05 + 0.5, 0.0, 1.0);
+      col = mix(vec3(lum), col, 1.12);
+      vec3 coolShadow = vec3(0.94, 0.96, 1.04);
+      vec3 warmHigh = vec3(0.99, 0.985, 0.96);
+      col *= mix(coolShadow, warmHigh, smoothstep(0.20, 0.85, lum));
+      col = clamp((col - 0.5) * 1.02 + 0.5, 0.0, 1.0);
 
-      // Subtle atmospheric corner vignette (keeps gameplay center bright & vivid)
-      float vig = 1.0 - smoothstep(0.60, 1.02, dist) * 0.12;
+      // Subtle atmospheric corner vignette
+      float vig = 1.0 - smoothstep(0.60, 1.02, dist) * 0.14;
       col *= vig;
 
       gl_FragColor = vec4(col, 1.0);
@@ -160,6 +168,16 @@ class PowerFriendsGame {
   private bloomPass!: UnrealBloomPass;
   private comicGradePass!: ShaderPass;
   private sunLight!: THREE.DirectionalLight;
+  private hemiLight!: THREE.HemisphereLight;
+  private rimLight!: THREE.DirectionalLight;
+  private bounceLight!: THREE.DirectionalLight;
+  private streetLampLights: THREE.PointLight[] = [];
+  private dayNightState = createDayNightState();
+  private dayNightSample: DayNightSample = sampleDayNight(
+    this.dayNightState.timeHours,
+    this.dayNightState.mode
+  );
+  private currentKeyOffset = SUN_OFFSET.clone();
   private actionLight!: THREE.PointLight;
   private actionLightLife = 0;
   private projLight!: THREE.PointLight;
@@ -274,6 +292,9 @@ class PowerFriendsGame {
   private simAccum = 0;
   private ready = false;
   private isSoftwareGl = false;
+  private lastRenderW = 0;
+  private lastRenderH = 0;
+  private snapCameraNextFrame = false;
 
   // Mega Zord Strength Lock QTE State (Math Monster & Word Monster)
   private activeClash: ClashQteState | null = null;
@@ -323,29 +344,30 @@ class PowerFriendsGame {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.96;
+    this.renderer.toneMappingExposure = 0.86;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x4ebeff);
-    this.scene.fog = new THREE.Fog(0xc8ecff, 128, 325);
+    this.scene.fog = new THREE.Fog(0xbce3f8, 128, 325);
 
-    // Studio IBL reflections via RoomEnvironment for gleaming glass towers, mechs, Mega Zord & Giant Monsters
+    // Controlled studio IBL reflections (0.38 keeps crisp metallic & glass speculars without whiteout glare)
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.38;
     pmrem.dispose();
 
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
     this.camera1 = new THREE.PerspectiveCamera(58, aspect, 0.2, 390);
     this.camera2 = new THREE.PerspectiveCamera(58, aspect * 0.5, 0.2, 390);
 
-    // Balanced sunlit animated-film lighting rig: crisp sky fill + warm golden key sun + cyan rim + street bounce
+    // Comfortable animated-film dynamic Day-Night lighting rig: rich contrast, zero blinding glare
     setSharedSunDirection(SUN_OFFSET);
-    const hemi = new THREE.HemisphereLight(0x98d6ff, 0x384975, 0.78);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(0x98d2f8, 0x384972, 0.54);
+    this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffeec6, 2.28);
+    this.sunLight = new THREE.DirectionalLight(0xfff0d0, 1.36);
     this.sunLight.position.set(SUN_OFFSET.x, SUN_OFFSET.y, SUN_OFFSET.z + 24);
     this.sunLight.target.position.set(0, 0, 24);
     this.sunLight.castShadow = !this.isSoftwareGl;
@@ -362,40 +384,57 @@ class PowerFriendsGame {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    const rimLight = new THREE.DirectionalLight(0x52d6ff, 0.58);
-    rimLight.position.set(-44, 26, -30);
-    this.scene.add(rimLight);
+    this.rimLight = new THREE.DirectionalLight(0x5ac8f5, 0.28);
+    this.rimLight.position.set(-44, 26, -30);
+    this.scene.add(this.rimLight);
 
-    const bounceLight = new THREE.DirectionalLight(0xffb878, 0.22);
-    bounceLight.position.set(-20, 9, 34);
-    this.scene.add(bounceLight);
+    this.bounceLight = new THREE.DirectionalLight(0xf2b578, 0.12);
+    this.bounceLight.position.set(-20, 9, 34);
+    this.scene.add(this.bounceLight);
 
-    // Warm golden streetlamp pools around Central Plaza & Park + dynamic Action/Projectile PointLights
+    // Streetlamp accent pools (soft in daytime, warm golden city pools at sunset & night!)
     const streetLampLightPositions: Array<[number, number, number]> = [
       [-12.2, 4.4, 29],
       [12.2, 4.4, 29],
       [-12.2, 4.4, 13],
       [12.2, 4.4, 13],
+      [-26, 4.4, -4],
+      [26, 4.4, -4],
     ];
+    this.streetLampLights = [];
     for (const [lx, ly, lz] of streetLampLightPositions) {
-      const pl = new THREE.PointLight(0xffcf6e, 8, 19, 2);
+      const pl = new THREE.PointLight(0xffcb68, 1.0, 17, 2);
       pl.position.set(lx, ly, lz);
       this.scene.add(pl);
+      this.streetLampLights.push(pl);
     }
 
-    this.actionLight = new THREE.PointLight(0xffd83b, 0, 24, 1.8);
+    // Hydrate saved Day-Night mode preference if present
+    try {
+      const savedMode = localStorage.getItem('pf_day_night_mode') as DayNightMode | null;
+      if (savedMode && ['auto', 'day', 'sunset', 'night', 'dawn'].includes(savedMode)) {
+        this.dayNightState.mode = savedMode;
+        if (savedMode !== 'auto') {
+          this.dayNightState.timeHours = DAY_NIGHT_PRESET_HOURS[savedMode];
+        }
+      }
+    } catch {
+      // Ignore storage access failures in sandboxed frames
+    }
+
+    this.actionLight = new THREE.PointLight(0xffd83b, 0, 18, 2);
     this.scene.add(this.actionLight);
-    this.projLight = new THREE.PointLight(0x52ebff, 0, 14, 2);
+    this.projLight = new THREE.PointLight(0x52ebff, 0, 12, 2);
     this.scene.add(this.projLight);
 
-    // Post-processing: true HDR selective bloom (1.12 threshold lights emissive beacons/neons/lasers without washing sunlit stone!)
+    // Post-processing: strictly high-threshold subtle bloom so sunlit surfaces NEVER bloom or blind!
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera1));
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.26,
-      0.38,
-      1.12
+      0.10,
+      0.22,
+      1.85
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
@@ -416,6 +455,7 @@ class PowerFriendsGame {
     const maxAniso = Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
     this.world = buildTownWorld(this.models, maxAniso);
     this.scene.add(this.world.group);
+    this.applyDayNightVisuals();
 
     // Create 5 Cat Agents + Giant Defender + Feline Laser Beam
     this.setupSquadAndGiant();
@@ -495,6 +535,7 @@ class PowerFriendsGame {
         this.syncUi();
       },
       onToggleBodyControl: () => this.setBodyControlEnabled(!this.bodyControlEnabled),
+      onSetDayNightMode: (mode) => this.setDayNightMode(mode),
       onRecalibrateBodyControl: () => {
         this.bodyTracker.recalibrate();
         this.showToast('BODY POSE RECALIBRATING — STAND FACING CAMERA!');
@@ -549,7 +590,6 @@ class PowerFriendsGame {
     });
 
     this.bindEvents();
-    this.exposeWindowGame();
     this.ready = true;
 
     const params = new URLSearchParams(window.location.search);
@@ -559,7 +599,10 @@ class PowerFriendsGame {
       this.syncUi();
     }
 
-    this.scheduleNextFrame();
+    // Paint the initial frame synchronously at the current viewport dimensions so the canvas is never blank on first paint
+    this.syncRendererSize();
+    this.loop(performance.now());
+    this.exposeWindowGame();
   }
 
   private afterDraw(cb: () => void): void {
@@ -793,7 +836,7 @@ class PowerFriendsGame {
   private triggerActionFlash(pos: THREE.Vector3, colorHex: number, intensity = 38, duration = 0.28): void {
     this.actionLight.color.setHex(colorHex);
     this.actionLight.position.set(pos.x, pos.y + 2.6, pos.z);
-    this.actionLight.intensity = Math.min(18, intensity * 0.24);
+    this.actionLight.intensity = Math.min(4.0, intensity * 0.08);
     this.actionLightLife = duration;
   }
 
@@ -2769,17 +2812,24 @@ class PowerFriendsGame {
     });
   }
 
+  private syncRendererSize(): void {
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    if (w === this.lastRenderW && h === this.lastRenderH) return;
+    this.lastRenderW = w;
+    this.lastRenderH = h;
+    this.renderer.setSize(w, h);
+    this.composer.setSize(w, h);
+    this.bloomPass.setSize(w, h);
+    this.comicGradePass.setSize(w, h);
+    this.comicGradePass.uniforms.uTexelSize.value.set(1 / w, 1 / h);
+    this.camera1.aspect = w / h;
+    this.camera1.updateProjectionMatrix();
+  }
+
   private bindEvents(): void {
     window.addEventListener('resize', () => {
-      const w = window.innerWidth;
-      const h = Math.max(1, window.innerHeight);
-      this.renderer.setSize(w, h);
-      this.composer.setSize(w, h);
-      this.bloomPass.setSize(w, h);
-      this.comicGradePass.setSize(w, h);
-      this.comicGradePass.uniforms.uTexelSize.value.set(1 / w, 1 / h);
-      this.camera1.aspect = w / h;
-      this.camera1.updateProjectionMatrix();
+      this.syncRendererSize();
     });
 
     this.canvas.addEventListener('webglcontextlost', (e) => {
@@ -2949,6 +2999,8 @@ class PowerFriendsGame {
         this.restartGame();
       }
       this.elapsedTime += rawDt;
+      advanceDayNight(this.dayNightState, rawDt * 0.5);
+      this.applyDayNightVisuals();
       updateSharedModelShaderTime(this.elapsedTime);
       this.world.update(this.elapsedTime, rawDt);
 
@@ -3244,7 +3296,7 @@ class PowerFriendsGame {
       const latest = this.projectiles[this.projectiles.length - 1];
       this.projLight.position.copy(latest.pos);
       this.projLight.color.setHex(latest.color);
-      this.projLight.intensity = 16;
+      this.projLight.intensity = 3.5;
     } else {
       this.projLight.intensity = 0;
     }
@@ -3252,12 +3304,16 @@ class PowerFriendsGame {
     // Update Collectible Rings & Citizen Rescues
     this.stepWorldInteractions(dt);
 
-    // Sync sun shadow frustum around active player
+    // Advance Day-Night clock and update skybox, ocean, clouds, streetlamps & global ambient lighting
+    advanceDayNight(this.dayNightState, dt);
+    this.applyDayNightVisuals();
+
+    // Sync sun/moon shadow frustum around active player
     const focusPos = this.giantSequence !== 'none' ? this.giantPos : this.cats.get(this.p1Cat)!.pos;
     this.sunLight.position.set(
-      focusPos.x + SUN_OFFSET.x,
-      focusPos.y + SUN_OFFSET.y,
-      focusPos.z + SUN_OFFSET.z
+      focusPos.x + this.currentKeyOffset.x,
+      focusPos.y + this.currentKeyOffset.y,
+      focusPos.z + this.currentKeyOffset.z
     );
     this.sunLight.target.position.copy(focusPos);
 
@@ -4219,7 +4275,12 @@ class PowerFriendsGame {
     }
     desired.y = Math.max(0.75, desired.y);
 
-    cam.position.lerp(desired, 0.20);
+    if (this.snapCameraNextFrame) {
+      cam.position.copy(desired);
+      this.snapCameraNextFrame = false;
+    } else {
+      cam.position.lerp(desired, 0.20);
+    }
     if (this.cameraShake > 0.01) {
       const sh = this.cameraShake * 0.55;
       cam.position.x += (Math.random() - 0.5) * sh;
@@ -4229,6 +4290,7 @@ class PowerFriendsGame {
   }
 
   private renderFrame(): void {
+    this.syncRendererSize();
     const w = window.innerWidth;
     const h = Math.max(1, window.innerHeight);
 
@@ -4438,7 +4500,91 @@ class PowerFriendsGame {
       bodyControl: this.bodyTracker.getUiState(this.bodyControlEnabled),
       onlineStatus: this.net.statusText,
       toastText: this.toastText,
+      dayNight: {
+        timeHours: this.dayNightSample.timeHours,
+        timeLabel: this.dayNightSample.timeLabel,
+        phase: this.dayNightSample.phase,
+        phaseLabel: this.dayNightSample.phaseLabel,
+        mode: this.dayNightState.mode,
+      },
     });
+  }
+
+  private applyDayNightVisuals(): void {
+    const s = sampleDayNight(this.dayNightState.timeHours, this.dayNightState.mode);
+    this.dayNightSample = s;
+
+    this.currentKeyOffset.set(
+      s.keyLightDir[0] * 70,
+      s.keyLightDir[1] * 70,
+      s.keyLightDir[2] * 70
+    );
+
+    this.sunLight.color.setHex(s.sunColorHex);
+    this.sunLight.intensity = s.sunIntensity;
+    this.hemiLight.color.setHex(s.hemiSkyHex);
+    this.hemiLight.groundColor.setHex(s.hemiGroundHex);
+    this.hemiLight.intensity = s.hemiIntensity;
+    this.rimLight.color.setHex(s.rimColorHex);
+    this.rimLight.intensity = s.rimIntensity;
+    this.bounceLight.color.setHex(s.bounceColorHex);
+    this.bounceLight.intensity = s.bounceIntensity;
+
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.setHex(s.skyMidHex);
+    }
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.color.setHex(s.fogColorHex);
+    }
+
+    this.scene.environmentIntensity = s.envIntensity;
+    this.renderer.toneMappingExposure = s.exposure;
+
+    for (let i = 0; i < this.streetLampLights.length; i++) {
+      this.streetLampLights[i].intensity = s.streetLampIntensity;
+    }
+
+    setSharedSunDirection(this.currentKeyOffset);
+    this.world?.applyDayNight(s);
+
+    if (this.screen !== 'playing') {
+      this.sunLight.position.set(
+        this.currentKeyOffset.x,
+        this.currentKeyOffset.y,
+        this.currentKeyOffset.z + 18
+      );
+      this.sunLight.target.position.set(0, 0, 18);
+    }
+  }
+
+  private setDayNightMode(mode: DayNightMode): void {
+    this.dayNightState.mode = mode;
+    if (mode !== 'auto') {
+      this.dayNightState.timeHours = DAY_NIGHT_PRESET_HOURS[mode];
+    }
+    try {
+      localStorage.setItem('pf_day_night_mode', mode);
+    } catch {
+      // Ignore storage failures
+    }
+    this.applyDayNightVisuals();
+    const labelMap: Record<DayNightMode, string> = {
+      auto: 'AUTO DAY-NIGHT CYCLE',
+      day: 'BRIGHT MIDDAY SKY',
+      sunset: 'GOLDEN HOUR SUNSET',
+      night: 'STARLIGHT NIGHT',
+      dawn: 'GOLDEN DAWN',
+    };
+    this.showToast(`SKY: ${labelMap[mode]}`);
+    this.syncUi();
+    if (this.ready) this.renderFrame();
+  }
+
+  private setTimeOfDay(hours: number): void {
+    this.dayNightState.timeHours = normalizeHours(hours);
+    this.applyDayNightVisuals();
+    this.syncUi();
+    if (this.ready) this.renderFrame();
   }
 
   private exposeWindowGame(): void {
@@ -4561,6 +4707,16 @@ class PowerFriendsGame {
             };
           })(),
           onlineStatus: self.net.statusText,
+          dayNight: {
+            timeHours: Number(self.dayNightSample.timeHours.toFixed(2)),
+            timeLabel: self.dayNightSample.timeLabel,
+            phase: self.dayNightSample.phase,
+            phaseLabel: self.dayNightSample.phaseLabel,
+            mode: self.dayNightState.mode,
+            nightMix: Number(self.dayNightSample.nightMix.toFixed(3)),
+            sunIntensity: Number(self.dayNightSample.sunIntensity.toFixed(3)),
+            hemiIntensity: Number(self.dayNightSample.hemiIntensity.toFixed(3)),
+          },
         };
       },
       sim(seconds: number) {
@@ -4678,6 +4834,18 @@ class PowerFriendsGame {
       },
       setBodyControlEnabled(enabled: boolean) {
         self.setBodyControlEnabled(enabled);
+      },
+      setTimeOfDay(hours: number) {
+        self.setTimeOfDay(hours);
+      },
+      setDayNightMode(mode: DayNightMode) {
+        self.setDayNightMode(mode);
+      },
+      setCameraOrbit(yaw: number, pitch = 0.24) {
+        self.cam1Yaw = yaw;
+        self.cam1Pitch = pitch;
+        self.snapCameraNextFrame = true;
+        if (self.ready) self.renderFrame();
       },
       injectBodyPose(opts, dt = 1 / 30) {
         const pose = buildSyntheticPose(opts);

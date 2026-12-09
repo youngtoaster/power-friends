@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BuildingBox, DestructibleProp, PropKind } from './types';
+import type { DayNightSample } from './dayNightCycle';
 import { applyComicRimShader, createContactShadowMesh, getComicGradientMap, LoadedModels } from './models';
 import {
   createFacadeBumpTexture,
@@ -54,6 +55,7 @@ export interface TownWorld {
   ): number;
   resetDestruction(): void;
   getDestroyedCounts(): { buildings: number; props: number };
+  applyDayNight(sample: DayNightSample): void;
   update(elapsed: number, dt: number, onSmoke?: (pos: THREE.Vector3, withFire: boolean) => void): void;
 }
 
@@ -740,23 +742,47 @@ function createDappledShadowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+interface ComicSkyUniforms {
+  topColor: { value: THREE.Color };
+  midColor: { value: THREE.Color };
+  horizonColor: { value: THREE.Color };
+  sunGlowColor: { value: THREE.Color };
+  cloudTopColor: { value: THREE.Color };
+  cloudShadeColor: { value: THREE.Color };
+  sunDir: { value: THREE.Vector3 };
+  moonDir: { value: THREE.Vector3 };
+  sunVisibility: { value: number };
+  moonVisibility: { value: number };
+  starOpacity: { value: number };
+  nightMix: { value: number };
+  uTime: { value: number };
+}
+
 /**
- * Stylized 3D Comic-Book Sky Dome with rich gradient, Ben-Day halftone upper sky,
- * glowing sun disc + concentric halo rings, and animated cel clouds matching scene fog.
+ * Dynamic Day-Night 3D Stylized Sky Dome with smooth dawn/day/sunset/night gradients,
+ * animated Sun & Moon arcs, twinkling starfield, subtle zenith halftone, and tinted cumulus clouds.
  */
-function createComicSkyDome(): { mesh: THREE.Mesh; uniforms: { uTime: { value: number } } } {
+function createComicSkyDome(): { mesh: THREE.Mesh; uniforms: ComicSkyUniforms } {
   const skyGeo = new THREE.SphereGeometry(355, 48, 32);
-  const uTime = { value: 0 };
+  const uniforms: ComicSkyUniforms = {
+    topColor: { value: new THREE.Color(0x116ad4) },
+    midColor: { value: new THREE.Color(0x46b0f5) },
+    horizonColor: { value: new THREE.Color(0xbce6ff) },
+    sunGlowColor: { value: new THREE.Color(0xfff1be) },
+    cloudTopColor: { value: new THREE.Color(0xffffff) },
+    cloudShadeColor: { value: new THREE.Color(0x8db2d6) },
+    sunDir: { value: WORLD_SUN_DIR.clone() },
+    moonDir: { value: WORLD_SUN_DIR.clone().negate() },
+    sunVisibility: { value: 1.0 },
+    moonVisibility: { value: 0.0 },
+    starOpacity: { value: 0.0 },
+    nightMix: { value: 0.0 },
+    uTime: { value: 0 },
+  };
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
-    uniforms: {
-      topColor: { value: new THREE.Color(0x0c4ad4) },
-      midColor: { value: new THREE.Color(0x46c8ff) },
-      horizonColor: { value: new THREE.Color(0xd2f1ff) },
-      sunDir: { value: WORLD_SUN_DIR.clone() },
-      uTime,
-    },
+    uniforms: uniforms as unknown as Record<string, THREE.IUniform>,
     vertexShader: `
       varying vec3 vWorldPos;
       void main() {
@@ -769,7 +795,15 @@ function createComicSkyDome(): { mesh: THREE.Mesh; uniforms: { uTime: { value: n
       uniform vec3 topColor;
       uniform vec3 midColor;
       uniform vec3 horizonColor;
+      uniform vec3 sunGlowColor;
+      uniform vec3 cloudTopColor;
+      uniform vec3 cloudShadeColor;
       uniform vec3 sunDir;
+      uniform vec3 moonDir;
+      uniform float sunVisibility;
+      uniform float moonVisibility;
+      uniform float starOpacity;
+      uniform float nightMix;
       uniform float uTime;
       varying vec3 vWorldPos;
 
@@ -798,27 +832,76 @@ function createComicSkyDome(): { mesh: THREE.Mesh; uniforms: { uTime: { value: n
         vec3 col = mix(horizonColor, midColor, smoothstep(0.0, 0.25, h));
         col = mix(col, topColor, smoothstep(0.24, 0.80, h));
 
-        // Warm golden-peach afternoon glow toward sun azimuth
-        float sunAzGlow = pow(max(dot(normalize(vec3(dir.x, 0.0, dir.z)), normalize(vec3(sunDir.x, 0.0, sunDir.z))), 0.0), 2.5);
-        col += vec3(0.24, 0.16, 0.06) * sunAzGlow * (1.0 - smoothstep(0.0, 0.34, h));
+        // Warm azimuth horizon glow toward active Sun (heightened during Dawn & Golden Hour!)
+        vec2 dirXZ = normalize(dir.xz + vec2(0.0001));
+        vec2 sunXZ = normalize(sunDir.xz + vec2(0.0001));
+        float sunAzGlow = pow(max(dot(dirXZ, sunXZ), 0.0), 2.3) * sunVisibility;
+        col += sunGlowColor * sunAzGlow * (1.0 - smoothstep(0.0, 0.36, h)) * 0.28;
 
-        // Ultra-subtle Spider-Verse halftone whisper only near high zenith
+        // Ultra-subtle stylized halftone whisper near high daytime zenith
         vec2 skyUv = vec2(atan(dir.z, dir.x) * 44.0, h * 88.0);
         vec2 hCell = fract(skyUv) - 0.5;
         float hDot = 1.0 - smoothstep(0.16, 0.24, length(hCell));
-        float hFade = smoothstep(0.46, 0.84, h);
-        col = mix(col, col * 0.94, hDot * hFade * 0.22);
+        float hFade = smoothstep(0.46, 0.84, h) * (1.0 - nightMix * 0.72);
+        col = mix(col, col * 0.94, hDot * hFade * 0.20);
+
+        // Twinkling Procedural Night Starfield (sharp sparkling stars in two scales)
+        if (starOpacity > 0.01 && h > 0.06) {
+          float starFade = smoothstep(0.08, 0.34, h) * starOpacity;
+          vec2 domeUv = vec2(atan(dir.z, dir.x) / 6.283185 + 0.5, acos(clamp(dir.y, -1.0, 1.0)) / 3.14159);
+
+          // Primary bright stars
+          vec2 g1 = domeUv * vec2(150.0, 75.0);
+          vec2 id1 = floor(g1);
+          vec2 gv1 = fract(g1) - 0.5;
+          float rnd1 = hash21(id1);
+          if (rnd1 > 0.942) {
+            vec2 offset = vec2(hash21(id1 + 17.3) - 0.5, hash21(id1 + 43.1) - 0.5) * 0.52;
+            float d = length(gv1 - offset);
+            float twinkle = 0.62 + 0.38 * sin(uTime * (2.2 + rnd1 * 5.0) + rnd1 * 62.0);
+            float star = (1.0 - smoothstep(0.02, 0.14, d)) * twinkle;
+            vec3 starTint = mix(vec3(0.82, 0.91, 1.0), vec3(1.0, 0.93, 0.76), fract(rnd1 * 31.7));
+            col += starTint * star * starFade * 1.15;
+          }
+
+          // Secondary fine star dust
+          vec2 g2 = domeUv * vec2(260.0, 130.0);
+          vec2 id2 = floor(g2);
+          vec2 gv2 = fract(g2) - 0.5;
+          float rnd2 = hash21(id2 + 91.7);
+          if (rnd2 > 0.955) {
+            float d2 = length(gv2);
+            float tw2 = 0.55 + 0.45 * cos(uTime * 3.1 + rnd2 * 40.0);
+            float s2 = (1.0 - smoothstep(0.02, 0.13, d2)) * tw2;
+            col += vec3(0.75, 0.87, 1.0) * s2 * starFade * 0.68;
+          }
+        }
 
         // Radiant Sun Disc + Soft Golden Halo + Subtle Diagonal Sunbeams
-        float sunAmt = max(dot(dir, sunDir), 0.0);
-        float sunDisc = smoothstep(0.9952, 0.9970, sunAmt);
-        float sunHalo = pow(sunAmt, 24.0) * 0.52 + smoothstep(0.96, 0.995, sunAmt) * 0.32;
-        float rayAngle = atan(dir.y - sunDir.y, dir.x - sunDir.x);
-        float sunRays = (sin(rayAngle * 10.0 + uTime * 0.15) * 0.5 + 0.5) * pow(sunAmt, 14.0) * 0.12;
-        col += vec3(1.0, 0.89, 0.58) * (sunHalo + sunRays);
-        col = mix(col, vec3(1.0, 0.99, 0.90) * 1.18, sunDisc);
+        if (sunVisibility > 0.01) {
+          float sunAmt = max(dot(dir, normalize(sunDir)), 0.0);
+          float sunDisc = smoothstep(0.9952, 0.9970, sunAmt);
+          float sunHalo = pow(sunAmt, 22.0) * 0.44 + smoothstep(0.96, 0.995, sunAmt) * 0.24;
+          float rayAngle = atan(dir.y - sunDir.y, dir.x - sunDir.x);
+          float sunRays = (sin(rayAngle * 10.0 + uTime * 0.15) * 0.5 + 0.5) * pow(sunAmt, 14.0) * 0.09;
+          col += sunGlowColor * (sunHalo + sunRays) * sunVisibility;
+          col = mix(col, mix(sunGlowColor, vec3(1.0, 0.99, 0.92), 0.7) * 1.12, sunDisc * sunVisibility);
+        }
 
-        // Soft sunlit painterly distant cumulus cloud deck along horizon
+        // Luminous Crescent / Full Hero Moon Disc + Soft Silver-Blue Lunar Halo
+        if (moonVisibility > 0.01) {
+          vec3 mDir = normalize(moonDir);
+          float moonAmt = max(dot(dir, mDir), 0.0);
+          float moonDisc = smoothstep(0.9956, 0.9968, moonAmt);
+          float moonHalo = pow(moonAmt, 38.0) * 0.34 + pow(moonAmt, 8.0) * 0.10;
+          // Subtle stylized lunar surface shading
+          float crater = valueNoise(vec2(dir.x * 58.0 + dir.z * 32.0, dir.y * 58.0));
+          vec3 moonCol = mix(vec3(0.78, 0.88, 1.0), vec3(0.96, 0.98, 1.0), smoothstep(0.30, 0.75, crater));
+          col += vec3(0.54, 0.76, 1.0) * moonHalo * moonVisibility;
+          col = mix(col, moonCol * 1.08, moonDisc * moonVisibility);
+        }
+
+        // Soft painterly distant cumulus cloud deck along horizon (dynamically tinted by time of day)
         float az = atan(dir.z, dir.x) + uTime * 0.006;
         float cWave =
           valueNoise(vec2(az * 3.6, 1.3)) * 0.52 +
@@ -828,20 +911,20 @@ function createComicSkyDome(): { mesh: THREE.Mesh; uniforms: { uTime: { value: n
         float cloudBot = 0.015;
         float cloudMask = smoothstep(cloudBot, cloudBot + 0.022, h) * (1.0 - smoothstep(cloudTop - 0.02, cloudTop + 0.012, h));
         float cloudShade = smoothstep(0.025, cloudTop, h);
-        vec3 cloudCol = mix(vec3(0.80, 0.91, 1.0), vec3(1.0, 0.99, 0.95), smoothstep(0.18, 0.62, cloudShade));
-        cloudCol += vec3(0.14, 0.10, 0.04) * sunAzGlow * cloudShade;
-        col = mix(col, cloudCol, cloudMask * 0.86);
+        vec3 cloudCol = mix(cloudShadeColor, cloudTopColor, smoothstep(0.18, 0.62, cloudShade));
+        cloudCol += sunGlowColor * sunAzGlow * cloudShade * 0.18;
+        col = mix(col, cloudCol, cloudMask * mix(0.84, 0.56, nightMix));
 
-        // High wispy sunlit cirrus bands
+        // High wispy cirrus bands
         float uNoise = valueNoise(vec2((az - uTime * 0.004) * 4.2 + 9.2, h * 15.0));
         float uMask = smoothstep(0.58, 0.68, uNoise) * smoothstep(0.18, 0.30, h) * (1.0 - smoothstep(0.48, 0.62, h));
-        col = mix(col, vec3(1.0, 0.99, 0.97), uMask * 0.68);
+        col = mix(col, cloudTopColor, uMask * mix(0.62, 0.24, nightMix));
 
         gl_FragColor = vec4(col, 1.0);
       }
     `,
   });
-  return { mesh: new THREE.Mesh(skyGeo, skyMat), uniforms: { uTime } };
+  return { mesh: new THREE.Mesh(skyGeo, skyMat), uniforms };
 }
 
 /**
@@ -3581,6 +3664,54 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
     }
   }
 
+  // Cache all streetlamp LampHalo materials once so evening/night glow updates in O(N) without allocations
+  const lampHaloMaterials: THREE.MeshBasicMaterial[] = [];
+  group.traverse((child) => {
+    if (child.name === 'LampHalo' && (child as THREE.Mesh).isMesh) {
+      const m = (child as THREE.Mesh).material;
+      if (!Array.isArray(m) && (m as THREE.MeshBasicMaterial).isMeshBasicMaterial) {
+        lampHaloMaterials.push(m as THREE.MeshBasicMaterial);
+      }
+    }
+  });
+
+  function applyDayNight(sample: DayNightSample): void {
+    sky.uniforms.topColor.value.setHex(sample.skyTopHex);
+    sky.uniforms.midColor.value.setHex(sample.skyMidHex);
+    sky.uniforms.horizonColor.value.setHex(sample.skyHorizonHex);
+    sky.uniforms.sunGlowColor.value.setHex(sample.sunGlowHex);
+    sky.uniforms.cloudTopColor.value.setHex(sample.cloudTopHex);
+    sky.uniforms.cloudShadeColor.value.setHex(sample.cloudShadeHex);
+    sky.uniforms.sunDir.value.set(sample.sunDir[0], sample.sunDir[1], sample.sunDir[2]);
+    sky.uniforms.moonDir.value.set(sample.moonDir[0], sample.moonDir[1], sample.moonDir[2]);
+    sky.uniforms.sunVisibility.value = sample.sunVisibility;
+    sky.uniforms.moonVisibility.value = sample.moonVisibility;
+    sky.uniforms.starOpacity.value = sample.starOpacity;
+    sky.uniforms.nightMix.value = sample.nightMix;
+
+    cloudMat.uniforms.uSunDir.value.set(
+      sample.keyLightDir[0],
+      sample.keyLightDir[1],
+      sample.keyLightDir[2]
+    );
+    cloudMat.uniforms.uTopColor.value.setHex(sample.cloudTopHex);
+    cloudMat.uniforms.uShadeColor.value.setHex(sample.cloudShadeHex);
+    cloudMat.uniforms.uRimColor.value.setHex(sample.cloudRimHex);
+
+    oceanBay.mat.uniforms.uSunDir.value.set(
+      sample.keyLightDir[0],
+      sample.keyLightDir[1],
+      sample.keyLightDir[2]
+    );
+    oceanBay.mat.uniforms.uDeep.value.setHex(sample.oceanDeepHex);
+    oceanBay.mat.uniforms.uMid.value.setHex(sample.oceanMidHex);
+    oceanBay.mat.uniforms.uHorizon.value.setHex(sample.oceanHorizonHex);
+
+    for (let i = 0; i < lampHaloMaterials.length; i++) {
+      lampHaloMaterials[i].opacity = sample.lampHaloOpacity;
+    }
+  }
+
   return {
     group,
     buildings,
@@ -3593,6 +3724,7 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
     applyDestructionBeam,
     resetDestruction,
     getDestroyedCounts,
+    applyDayNight,
     update,
   };
 }

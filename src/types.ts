@@ -301,6 +301,16 @@ export interface GameHandle {
       };
     };
     onlineStatus: string;
+    dayNight: {
+      timeHours: number;
+      timeLabel: string;
+      phase: string;
+      phaseLabel: string;
+      mode: 'auto' | 'day' | 'sunset' | 'night' | 'dawn';
+      nightMix: number;
+      sunIntensity: number;
+      hemiIntensity: number;
+    };
   };
   sim(seconds: number): void;
   pause(): void;
@@ -320,6 +330,9 @@ export interface GameHandle {
   pickWordTile(tileId: number): void;
   removeWordSlot(slotIndex: number): void;
   setBodyControlEnabled(enabled: boolean): void;
+  setTimeOfDay(hours: number): void;
+  setDayNightMode(mode: 'auto' | 'day' | 'sunset' | 'night' | 'dawn'): void;
+  setCameraOrbit(yaw: number, pitch?: number): void;
   injectBodyPose(opts: SyntheticPoseOptions, dt?: number): void;
 }
 

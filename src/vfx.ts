@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import {
+  buildSupernovaParticleSpec,
+  buildSupernovaShockwavePlan,
+} from './victoryDestructionLogic';
 
 interface ShardParticle {
   mesh: THREE.Mesh;
@@ -10,6 +14,8 @@ interface ShardParticle {
   baseScale: number;
   growRate: number;
   stretchZ?: boolean;
+  flutter?: boolean;
+  drag?: number;
 }
 
 interface ExpandingRing {
@@ -21,6 +27,16 @@ interface ExpandingRing {
   riseSpeed: number;
   spinSpeed?: number;
   forwardVel?: THREE.Vector3;
+  easeOut?: boolean;
+}
+
+interface EnergyDome {
+  mesh: THREE.Mesh;
+  mat: THREE.ShaderMaterial;
+  life: number;
+  maxLife: number;
+  startScale: number;
+  endScale: number;
 }
 
 interface LightPillar {
@@ -127,6 +143,7 @@ export class VfxManager {
   private scene: THREE.Scene;
   private shards: ShardParticle[] = [];
   private rings: ExpandingRing[] = [];
+  private domes: EnergyDome[] = [];
   private pillars: LightPillar[] = [];
   private slashes: SlashArc[] = [];
   private bursts: StarburstFlash[] = [];
@@ -134,12 +151,15 @@ export class VfxManager {
   private calloutTexCache = new Map<string, THREE.CanvasTexture>();
 
   private shardGeo = new THREE.OctahedronGeometry(0.24, 0);
+  private diamondGeo = new THREE.OctahedronGeometry(0.20, 0);
   private sparkGeo = new THREE.BoxGeometry(0.10, 0.10, 0.85);
+  private streakGeo = new THREE.BoxGeometry(0.12, 0.12, 2.1);
   private trailGeo = new THREE.BoxGeometry(0.18, 0.08, 1.35);
   private puffGeo = new THREE.DodecahedronGeometry(0.32, 1);
-  private ringGeo = new THREE.RingGeometry(0.66, 1.0, 28);
-  private inkRingGeo = new THREE.RingGeometry(0.95, 1.06, 28);
-  private torusGeo = new THREE.TorusGeometry(0.95, 0.085, 8, 28);
+  private domeGeo = new THREE.SphereGeometry(1.0, 24, 18);
+  private ringGeo = new THREE.RingGeometry(0.66, 1.0, 32);
+  private inkRingGeo = new THREE.RingGeometry(0.94, 1.06, 32);
+  private torusGeo = new THREE.TorusGeometry(0.95, 0.085, 10, 32);
   private pillarGeo = new THREE.CylinderGeometry(0.55, 0.95, 7.2, 16, 1, true);
   private helixGeo = createHelixGeometry();
   private slashGeo = new THREE.RingGeometry(1.05, 2.35, 22, 1, -Math.PI * 0.48, Math.PI * 0.96);
@@ -152,6 +172,7 @@ export class VfxManager {
     this.torusGeo.rotateX(Math.PI / 2);
     this.pillarGeo.translate(0, 3.6, 0);
     this.slashGeo.rotateX(-Math.PI / 2);
+    this.diamondGeo.scale(1.2, 0.25, 1.2);
   }
 
   public spawnComicCallout(origin: THREE.Vector3, word: string, colorHex = '#ffd83b', scale = 1.0): void {
@@ -1389,86 +1410,465 @@ export class VfxManager {
     this.pillars.push({ mesh, life: 0.16, maxLife: 0.16, spinSpeed: 0 });
   }
 
+  private createFresnelDomeMaterial(innerHex: number, rimHex: number): THREE.ShaderMaterial {
+    return new THREE.ShaderMaterial({
+      uniforms: {
+        uInnerColor: { value: new THREE.Color(innerHex) },
+        uRimColor: { value: new THREE.Color(rimHex) },
+        uProgress: { value: 0 },
+      },
+      vertexShader: `
+        varying vec3 vNormalV;
+        varying vec3 vViewDir;
+        varying vec3 vLocalPos;
+        void main() {
+          vLocalPos = position;
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vNormalV = normalize(normalMatrix * normal);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uInnerColor;
+        uniform vec3 uRimColor;
+        uniform float uProgress;
+        varying vec3 vNormalV;
+        varying vec3 vViewDir;
+        varying vec3 vLocalPos;
+        void main() {
+          float ndotv = clamp(abs(dot(normalize(vNormalV), normalize(vViewDir))), 0.0, 1.0);
+          // Crisp rim-only shockwave bubble so the interior stays clear and colorful — zero whiteout glare!
+          float fresnel = pow(1.0 - ndotv, 3.1);
+          float bands = 0.5 + 0.5 * sin(vLocalPos.y * 16.0 - uProgress * 20.0);
+          float fade = (1.0 - uProgress) * (1.0 - uProgress * 0.35);
+          float alpha = (fresnel * 0.62 + bands * 0.14 * fresnel) * fade;
+          vec3 col = mix(uInnerColor, uRimColor, clamp(fresnel * 1.1 + uProgress * 0.3, 0.0, 1.0));
+          gl_FragColor = vec4(col * 0.95, clamp(alpha, 0.0, 0.64));
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.FrontSide,
+    });
+  }
+
+  public spawnShockwaveDome(
+    origin: THREE.Vector3,
+    innerHex: number,
+    rimHex: number,
+    startScale: number,
+    endScale: number,
+    duration: number
+  ): void {
+    const mat = this.createFresnelDomeMaterial(innerHex, rimHex);
+    const mesh = new THREE.Mesh(this.domeGeo, mat);
+    mesh.position.copy(origin);
+    mesh.scale.setScalar(startScale);
+    mesh.renderOrder = 6;
+    this.scene.add(mesh);
+    this.domes.push({
+      mesh,
+      mat,
+      life: duration,
+      maxLife: duration,
+      startScale,
+      endScale,
+    });
+  }
+
   /**
-   * Colossal multi-layered comic supernova when a Giant Math or Word Monster is destroyed
-   * after winning the 10-HP Final Strength Lock!
+   * High-intensity meltdown surge during the Mega Zord Victory Finisher buildup:
+   * oblique plasma shockwave ring, radial streak sparks, lightning arcs, and blazing starburst!
+   */
+  public spawnMeltdownSurge(origin: THREE.Vector3, accentColor: number, stage: number): void {
+    const primary = stage % 2 === 0 ? 0xffd83b : accentColor;
+    const secondary = stage % 3 === 0 ? 0x48f0ff : 0xff6229;
+
+    // Oblique expanding plasma shockwave ring whipping around the overloading monster
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(primary).multiplyScalar(1.55),
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(this.torusGeo, ringMat);
+    ring.position.copy(origin);
+    ring.rotation.set(
+      (stage % 2 === 0 ? 1 : -1) * (0.35 + (stage % 3) * 0.22),
+      stage * 0.6,
+      (stage % 3 === 1 ? -0.45 : 0.35)
+    );
+    this.scene.add(ring);
+    this.rings.push({
+      mesh: ring,
+      life: 0.44,
+      maxLife: 0.44,
+      startScale: 1.0,
+      endScale: 8.8 + stage * 0.65,
+      riseSpeed: 0.8,
+      spinSpeed: stage % 2 === 0 ? 11.0 : -11.0,
+      easeOut: true,
+    });
+
+    // Radial blazing streak particles shooting outward
+    const streakCount = 14;
+    for (let i = 0; i < streakCount; i++) {
+      const theta = (i / streakCount) * Math.PI * 2 + Math.random() * 0.35;
+      const elev = (Math.random() - 0.35) * Math.PI * 0.75;
+      const dir = new THREE.Vector3(
+        Math.cos(theta) * Math.cos(elev),
+        Math.sin(elev),
+        Math.sin(theta) * Math.cos(elev)
+      ).normalize();
+      const sMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(i % 2 === 0 ? primary : secondary).multiplyScalar(1.6),
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const streak = new THREE.Mesh(this.streakGeo, sMat);
+      streak.position.copy(origin).addScaledVector(dir, 0.8);
+      streak.lookAt(origin.clone().addScaledVector(dir, 5.0));
+      const sc = 0.85 + Math.random() * 0.75;
+      streak.scale.setScalar(sc);
+      this.scene.add(streak);
+      this.shards.push({
+        mesh: streak,
+        vel: dir.multiplyScalar(16 + Math.random() * 14),
+        rotVel: new THREE.Vector3(0, 0, 0),
+        life: 0.32 + Math.random() * 0.16,
+        maxLife: 0.48,
+        gravity: 6,
+        baseScale: sc,
+        growRate: 0,
+        stretchZ: true,
+      });
+    }
+
+    // Mini inner Fresnel energy flare
+    this.spawnShockwaveDome(origin, 0xffffff, primary, 0.8, 5.6 + stage * 0.35, 0.34);
+  }
+
+  /**
+   * Prismatic twin-core finisher beam surge linking Mega Zord Chest Core to the overloading monster!
+   */
+  public spawnFinisherEnergyBeam(from: THREE.Vector3, to: THREE.Vector3, accentColor: number): void {
+    const dir = to.clone().sub(from);
+    const len = Math.max(1.5, dir.length());
+    const mid = from.clone().add(to).multiplyScalar(0.5);
+    const quat = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0),
+      dir.clone().normalize()
+    );
+
+    // Outer plasma jacket
+    const outerGeo = new THREE.CylinderGeometry(0.95, 1.45, len, 12, 1, true);
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(accentColor).multiplyScalar(1.45),
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const outerMesh = new THREE.Mesh(outerGeo, outerMat);
+    outerMesh.position.copy(mid);
+    outerMesh.quaternion.copy(quat);
+    this.scene.add(outerMesh);
+    this.pillars.push({ mesh: outerMesh, life: 0.16, maxLife: 0.16, spinSpeed: 10 });
+
+    // Blazing white-gold inner core
+    const innerGeo = new THREE.CylinderGeometry(0.36, 0.56, len, 10, 1, true);
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xfff6c2).multiplyScalar(1.7),
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const innerMesh = new THREE.Mesh(innerGeo, innerMat);
+    innerMesh.position.copy(mid);
+    innerMesh.quaternion.copy(quat);
+    this.scene.add(innerMesh);
+    this.pillars.push({ mesh: innerMesh, life: 0.14, maxLife: 0.14, spinSpeed: -14 });
+  }
+
+  /**
+   * Colossal multi-layered Supernova Victory Destruction when a Giant Math or Word Monster
+   * is defeated in the 10-HP Final Strength Lock:
+   * - Dual expanding Fresnel plasma shockwave domes
+   * - 7 multi-axis tilted & grounded shockwave rings
+   * - Towering prismatic sky-beam + twin counter-rotating helices
+   * - 44 blazing radial star-spark streaks + 38 prismatic shards + 36 fluttering victory star-confetti
+   * - 8-way forked plasma lightning crown & volumetric fireball core
    */
   public spawnMonsterDestructionNova(
     origin: THREE.Vector3,
     accentColor: number,
     secondaryColor = 0xffd83b
   ): void {
-    const corePos = origin.clone().add(new THREE.Vector3(0, 4.6, 0));
+    const corePos = origin.clone().add(new THREE.Vector3(0, 4.8, 0));
+    const shockPlan = buildSupernovaShockwavePlan(accentColor, secondaryColor, 0x48f0ff);
+    const pSpec = buildSupernovaParticleSpec(accentColor);
 
-    // 1. Towering sky-beam light pillar + spinning energy helix
+    // 1. Crisp Rim-Only Translucent Fresnel Plasma Shockwave Sphere (dazzling silhouette, zero whiteout!)
+    this.spawnShockwaveDome(corePos, secondaryColor, accentColor, 1.6, 17.5, 0.72);
+
+    // 2. Towering Sky-Beam Finisher Pillar + Twin Counter-Rotating Energy Helices
     const pillarCore = new THREE.Mesh(
       this.pillarGeo,
       new THREE.MeshBasicMaterial({
-        color: new THREE.Color(0xffffff).multiplyScalar(1.8),
+        color: new THREE.Color(0xffe680).multiplyScalar(1.15),
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.58,
+        blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
     );
     pillarCore.position.copy(origin);
-    pillarCore.scale.set(3.2, 4.4, 3.2);
+    pillarCore.scale.set(2.4, 5.2, 2.4);
     this.scene.add(pillarCore);
-    this.pillars.push({ mesh: pillarCore, life: 0.72, maxLife: 0.72, spinSpeed: 3.5 });
+    this.pillars.push({ mesh: pillarCore, life: 0.82, maxLife: 0.82, spinSpeed: 4.2 });
 
-    const pillarOuter = new THREE.Mesh(
+    const helixA = new THREE.Mesh(
       this.helixGeo,
       new THREE.MeshBasicMaterial({
-        color: new THREE.Color(accentColor).multiplyScalar(1.6),
+        color: new THREE.Color(accentColor).multiplyScalar(1.22),
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.86,
+        blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    pillarOuter.position.copy(origin);
-    pillarOuter.scale.set(4.2, 3.8, 4.2);
-    this.scene.add(pillarOuter);
-    this.pillars.push({ mesh: pillarOuter, life: 0.85, maxLife: 0.85, spinSpeed: -9.5 });
+    helixA.position.copy(origin);
+    helixA.scale.set(4.6, 4.5, 4.6);
+    this.scene.add(helixA);
+    this.pillars.push({ mesh: helixA, life: 1.02, maxLife: 1.02, spinSpeed: -10.5 });
 
-    // 2. Massive multi-color expanding shockwave torus & ground blast rings
-    const ringColors = [0xffffff, secondaryColor, accentColor, 0xff5a22, 0x0b0f1d];
-    ringColors.forEach((col, i) => {
-      const mat = new THREE.MeshBasicMaterial({
-        color: col === 0x0b0f1d ? col : new THREE.Color(col).multiplyScalar(1.55),
+    const helixB = new THREE.Mesh(
+      this.helixGeo,
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0x3ce8ff).multiplyScalar(1.20),
         transparent: true,
-        opacity: col === 0x0b0f1d ? 0.88 : 0.92,
+        opacity: 0.82,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    helixB.position.copy(origin);
+    helixB.rotation.y = Math.PI;
+    helixB.scale.set(5.6, 4.0, 5.6);
+    this.scene.add(helixB);
+    this.pillars.push({ mesh: helixB, life: 0.96, maxLife: 0.96, spinSpeed: 9.2 });
+
+    // 3. 7-Layer Multi-Axis Tilted & Grounded Shockwave Rings (vibrant, razor-sharp, non-blinding!)
+    for (const r of shockPlan) {
+      const isInk = r.geometryKind === 'ink';
+      const geo =
+        r.geometryKind === 'torus'
+          ? this.torusGeo
+          : r.geometryKind === 'ink'
+            ? this.inkRingGeo
+            : this.ringGeo;
+      const ringHex = r.colorHex === 0xffffff ? 0xffe46b : r.colorHex;
+      const mat = new THREE.MeshBasicMaterial({
+        color: isInk ? ringHex : new THREE.Color(ringHex).multiplyScalar(1.18),
+        transparent: true,
+        opacity: isInk ? 0.88 : 0.84,
+        blending: THREE.NormalBlending,
         side: THREE.DoubleSide,
         depthWrite: false,
       });
-      const ring = new THREE.Mesh(i < 3 ? this.torusGeo : this.ringGeo, mat);
-      ring.position.copy(origin);
-      ring.position.y += i < 3 ? 1.8 + i * 2.4 : 0.25 + i * 0.08;
+      const ring = new THREE.Mesh(geo, mat);
+      ring.position.set(origin.x, origin.y + r.heightOffset, origin.z);
+      ring.rotation.set(r.tiltX, 0, r.tiltZ);
       this.scene.add(ring);
       this.rings.push({
         mesh: ring,
-        life: 0.62 + i * 0.1,
-        maxLife: 0.62 + i * 0.1,
-        startScale: 1.5 + i * 0.4,
-        endScale: 15.5 + i * 2.4,
-        riseSpeed: i < 3 ? 2.6 : 0.25,
-        spinSpeed: i % 2 === 0 ? 6.5 : -6.5,
+        life: r.duration,
+        maxLife: r.duration,
+        startScale: r.startScale,
+        endScale: r.endScale,
+        riseSpeed: r.riseSpeed,
+        spinSpeed: r.spinSpeed,
+        easeOut: true,
       });
+    }
+
+    // 4. Dazzling 3D Radial Star-Spark Streak Fountain (44 high-velocity prismatic light streaks!)
+    for (let i = 0; i < pSpec.starSparkCount; i++) {
+      const phi = Math.acos(1 - (2 * (i + 0.5)) / pSpec.starSparkCount);
+      const theta = Math.PI * (1 + Math.sqrt(5)) * i;
+      const dir = new THREE.Vector3(
+        Math.sin(phi) * Math.cos(theta),
+        Math.abs(Math.cos(phi)) * 0.85 + 0.15,
+        Math.sin(phi) * Math.sin(theta)
+      ).normalize();
+      const colHex = pSpec.paletteHex[i % pSpec.paletteHex.length];
+      const mat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(colHex).multiplyScalar(1.22),
+        transparent: true,
+        opacity: 0.94,
+        depthWrite: false,
+      });
+      const streak = new THREE.Mesh(this.streakGeo, mat);
+      streak.position.copy(corePos).addScaledVector(dir, 1.2);
+      streak.lookAt(corePos.clone().addScaledVector(dir, 8.0));
+      const sc = 1.2 + (i % 4) * 0.34;
+      streak.scale.setScalar(sc);
+      this.scene.add(streak);
+      const speed = 22 + (i % 5) * 6.5 + Math.random() * 8;
+      this.shards.push({
+        mesh: streak,
+        vel: dir.multiplyScalar(speed),
+        rotVel: new THREE.Vector3(0, 0, 0),
+        life: 0.64 + Math.random() * 0.36,
+        maxLife: 1.0,
+        gravity: 11,
+        baseScale: sc,
+        growRate: 0,
+        stretchZ: true,
+        drag: 1.4,
+      });
+    }
+
+    // 5. Celebratory Victory Star-Diamond Confetti Shower (36 fluttering rainbow-gold sparkles!)
+    for (let i = 0; i < pSpec.confettiSparkleCount; i++) {
+      const ang = (i / pSpec.confettiSparkleCount) * Math.PI * 2 + Math.random() * 0.3;
+      const colHex = pSpec.paletteHex[(i + 1) % pSpec.paletteHex.length];
+      const mat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(colHex).multiplyScalar(1.48),
+        transparent: true,
+        opacity: 0.95,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const star = new THREE.Mesh(this.diamondGeo, mat);
+      star.position.set(
+        corePos.x + Math.cos(ang) * (1.5 + Math.random() * 2.4),
+        corePos.y + Math.random() * 3.0,
+        corePos.z + Math.sin(ang) * (1.5 + Math.random() * 2.4)
+      );
+      const sc = 1.45 + Math.random() * 1.15;
+      star.scale.setScalar(sc);
+      this.scene.add(star);
+      const radialSpd = 8 + Math.random() * 14;
+      this.shards.push({
+        mesh: star,
+        vel: new THREE.Vector3(
+          Math.cos(ang) * radialSpd,
+          14 + Math.random() * 14,
+          Math.sin(ang) * radialSpd
+        ),
+        rotVel: new THREE.Vector3(
+          (Math.random() - 0.5) * 16,
+          (Math.random() - 0.5) * 16,
+          (Math.random() - 0.5) * 16
+        ),
+        life: 1.35 + Math.random() * 0.75,
+        maxLife: 2.1,
+        gravity: 10.5,
+        baseScale: sc,
+        growRate: 0,
+        flutter: true,
+        drag: 1.8,
+      });
+    }
+
+    // 6. Giant Comic Starburst Core + Prismatic Bouncing Armor Shards
+    this.spawnImpactBurst(corePos, secondaryColor, 26, 3.8);
+    this.spawnImpactBurst(corePos.clone().add(new THREE.Vector3(0, 2.6, 0)), accentColor, 22, 3.2);
+    this.spawnPhysicsDebris(corePos, accentColor, Math.round(pSpec.prismaticShardCount * 0.45), 1.9, 3.4);
+    this.spawnPhysicsDebris(corePos, secondaryColor, Math.round(pSpec.prismaticShardCount * 0.30), 1.55, 2.8);
+    this.spawnPhysicsDebris(corePos, 0x20283d, Math.round(pSpec.prismaticShardCount * 0.25), 1.6, 2.6);
+
+    // 7. 8-Way Forked Plasma Lightning Crown & Billowing Fireball Plumes
+    for (let s = 0; s < pSpec.lightningBoltCount; s++) {
+      const ang = (s / pSpec.lightningBoltCount) * Math.PI * 2;
+      if (s % 2 === 0) {
+        const smokePt = corePos
+          .clone()
+          .add(new THREE.Vector3(Math.cos(ang) * 3.2, (s % 4 - 1.5) * 1.1, Math.sin(ang) * 3.2));
+        this.spawnSmokePlume(smokePt, 4, 2.7, true);
+      }
+      const boltEnd = corePos
+        .clone()
+        .add(new THREE.Vector3(Math.cos(ang) * 14.0, 5.2 + (s % 3) * 1.8, Math.sin(ang) * 14.0));
+      const boltCol = s % 3 === 0 ? 0x48f0ff : s % 2 === 0 ? accentColor : secondaryColor;
+      this.spawnLightningArc(corePos, boltEnd, boltCol, 0.30);
+    }
+  }
+
+  /**
+   * Celebratory secondary skyward firework ring & golden stardust cascade during victory afterglow!
+   */
+  public spawnVictoryAfterglowBurst(origin: THREE.Vector3, accentColor: number): void {
+    const burstPos = origin.clone().add(new THREE.Vector3(0, 7.6, 0));
+    const palette = [0xffd83b, 0x48f0ff, accentColor, 0xe8252c, 0xff5ec4, 0x22e066];
+
+    // Golden sky-halo expanding smoothly overhead
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xffd83b).multiplyScalar(1.55),
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const halo = new THREE.Mesh(this.torusGeo, haloMat);
+    halo.position.copy(burstPos);
+    halo.rotation.set(0.22, 0, -0.18);
+    this.scene.add(halo);
+    this.rings.push({
+      mesh: halo,
+      life: 0.85,
+      maxLife: 0.85,
+      startScale: 1.5,
+      endScale: 18.5,
+      riseSpeed: 2.2,
+      spinSpeed: 6.5,
+      easeOut: true,
     });
 
-    // 3. Giant comic starburst explosions + bouncing monster armor & symbol debris
-    this.spawnImpactBurst(corePos, secondaryColor, 34, 3.3);
-    this.spawnImpactBurst(corePos.clone().add(new THREE.Vector3(0, 2.2, 0)), accentColor, 26, 2.8);
-    this.spawnPhysicsDebris(corePos, accentColor, 22, 1.85, 3.2);
-    this.spawnPhysicsDebris(corePos, secondaryColor, 14, 1.45, 2.6);
-    this.spawnPhysicsDebris(corePos, 0x1e2436, 12, 1.55, 2.4);
-
-    // 4. Billowing fire & comic smoke mushroom plume + crackling outer lightning
-    for (let s = 0; s < 4; s++) {
-      const ang = (s / 4) * Math.PI * 2;
-      const smokePt = corePos.clone().add(new THREE.Vector3(Math.cos(ang) * 2.8, (s - 1) * 1.1, Math.sin(ang) * 2.8));
-      this.spawnSmokePlume(smokePt, 4, 2.5, true);
-      const boltEnd = corePos.clone().add(new THREE.Vector3(Math.cos(ang) * 10.5, 4.5 + s, Math.sin(ang) * 10.5));
-      this.spawnLightningArc(corePos, boltEnd, s % 2 === 0 ? accentColor : secondaryColor, 0.26);
+    for (let i = 0; i < 24; i++) {
+      const ang = (i / 24) * Math.PI * 2;
+      const elev = (Math.random() - 0.15) * 1.1;
+      const dir = new THREE.Vector3(
+        Math.cos(ang) * Math.cos(elev),
+        Math.sin(elev) + 0.35,
+        Math.sin(ang) * Math.cos(elev)
+      ).normalize();
+      const mat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(palette[i % palette.length]).multiplyScalar(1.55),
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const spark = new THREE.Mesh(this.diamondGeo, mat);
+      spark.position.copy(burstPos);
+      const sc = 1.65 + (i % 3) * 0.45;
+      spark.scale.setScalar(sc);
+      this.scene.add(spark);
+      this.shards.push({
+        mesh: spark,
+        vel: dir.multiplyScalar(12 + Math.random() * 11),
+        rotVel: new THREE.Vector3(10, 14, 9),
+        life: 0.95 + Math.random() * 0.45,
+        maxLife: 1.4,
+        gravity: 9.5,
+        baseScale: sc,
+        growRate: 0,
+        flutter: true,
+        drag: 1.6,
+      });
     }
   }
 
@@ -1523,6 +1923,16 @@ export class VfxManager {
       const s = this.shards[i];
       s.life -= dt;
       s.vel.y -= s.gravity * dt;
+      if (s.drag) {
+        const damp = Math.exp(-s.drag * dt);
+        s.vel.x *= damp;
+        s.vel.z *= damp;
+        if (s.flutter) s.vel.y *= Math.exp(-s.drag * 0.45 * dt);
+      }
+      if (s.flutter) {
+        s.mesh.position.x += Math.sin(s.life * 14 + i) * 1.8 * dt;
+        s.mesh.position.z += Math.cos(s.life * 12 + i) * 1.8 * dt;
+      }
       s.mesh.position.addScaledVector(s.vel, dt);
       if (s.growRate < 0 && s.mesh.position.y < 0.22) {
         s.mesh.position.y = 0.22;
@@ -1533,10 +1943,11 @@ export class VfxManager {
       }
       s.mesh.rotation.x += s.rotVel.x * dt;
       s.mesh.rotation.y += s.rotVel.y * dt;
+      s.mesh.rotation.z += s.rotVel.z * dt;
       const frac = Math.max(0.01, s.life / s.maxLife);
       const grow = s.growRate > 0 ? 1 + (1 - frac) * s.growRate : 1;
       if (s.stretchZ) {
-        s.mesh.scale.set(s.baseScale * frac, s.baseScale * frac, s.baseScale * (1.2 - frac * 0.3));
+        s.mesh.scale.set(s.baseScale * frac, s.baseScale * frac, s.baseScale * (1.35 - frac * 0.35));
       } else if (s.growRate < 0) {
         // Physics debris keeps full size until final 25% fade-out
         const shrink = frac < 0.25 ? frac / 0.25 : 1.0;
@@ -1546,11 +1957,11 @@ export class VfxManager {
       }
       const mMat = s.mesh.material as THREE.MeshToonMaterial;
       if (mMat.transparent) {
-        mMat.opacity = Math.min(0.85, frac * 1.1);
+        mMat.opacity = Math.min(0.95, frac * 1.25);
       }
       if (s.life <= 0) {
         this.scene.remove(s.mesh);
-        if (s.growRate !== 0 || s.stretchZ) (s.mesh.material as THREE.Material).dispose();
+        if (s.growRate !== 0 || s.stretchZ || s.flutter) (s.mesh.material as THREE.Material).dispose();
         this.shards.splice(i, 1);
       }
     }
@@ -1559,18 +1970,34 @@ export class VfxManager {
       const r = this.rings[i];
       r.life -= dt;
       const p = 1 - Math.max(0, r.life / r.maxLife);
-      const sc = THREE.MathUtils.lerp(r.startScale, r.endScale, p);
+      const easeP = r.easeOut ? 1 - Math.pow(1 - p, 3) : p;
+      const sc = THREE.MathUtils.lerp(r.startScale, r.endScale, easeP);
       r.mesh.scale.setScalar(sc);
       r.mesh.position.y += r.riseSpeed * dt;
       if (r.spinSpeed) r.mesh.rotation.z += r.spinSpeed * dt;
       if (r.forwardVel) {
         r.mesh.position.addScaledVector(r.forwardVel, dt);
       }
-      (r.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.9;
+      (r.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - p) * (1 - p * 0.25) * 0.94;
       if (r.life <= 0) {
         this.scene.remove(r.mesh);
         (r.mesh.material as THREE.Material).dispose();
         this.rings.splice(i, 1);
+      }
+    }
+
+    for (let i = this.domes.length - 1; i >= 0; i--) {
+      const d = this.domes[i];
+      d.life -= dt;
+      const p = 1 - Math.max(0, d.life / d.maxLife);
+      const easeP = 1 - Math.pow(1 - p, 3);
+      const sc = THREE.MathUtils.lerp(d.startScale, d.endScale, easeP);
+      d.mesh.scale.setScalar(sc);
+      d.mat.uniforms.uProgress.value = p;
+      if (d.life <= 0) {
+        this.scene.remove(d.mesh);
+        d.mat.dispose();
+        this.domes.splice(i, 1);
       }
     }
 

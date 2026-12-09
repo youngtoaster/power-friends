@@ -552,6 +552,41 @@ export function attachKittyUpgrades(root: THREE.Object3D, catId: CatId): void {
       head.add(blush);
     }
 
+    // 2b. Expressive Curved 3D Pixar Whiskers framing both cheeks
+    const whiskerMat = new THREE.MeshPhysicalMaterial({
+      color: 0xfff8ec,
+      roughness: 0.42,
+      metalness: 0.04,
+      clearcoat: 0.35,
+    });
+    const whiskerGeo = new THREE.CylinderGeometry(0.0022, 0.0046, 0.145, 6);
+    whiskerGeo.rotateZ(Math.PI * 0.5);
+    const whiskerGroup = new THREE.Group();
+    for (const side of [-1, 1] as const) {
+      for (let w = 0; w < 3; w++) {
+        const whisk = new THREE.Mesh(whiskerGeo, whiskerMat);
+        const yOff = -0.022 - w * 0.017;
+        const zTilt = side * (0.18 - w * 0.16);
+        whisk.position.set(side * 0.215, yOff, 0.145 - w * 0.008);
+        whisk.rotation.set(0, side * -0.26, zTilt);
+        whiskerGroup.add(whisk);
+      }
+    }
+    markDetail(whiskerGroup, 'Overhaul_KittyWhiskers');
+    head.add(whiskerGroup);
+
+    // 2c. Dainty Beveled Gold Hero Ear-Cuffs on EarL & EarR
+    for (const side of [-1, 1] as const) {
+      const ear = root.getObjectByName(side < 0 ? 'EarL' : 'EarR');
+      if (ear) {
+        const earCuff = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.007, 6, 12, Math.PI * 1.15), goldMat);
+        earCuff.position.set(side * 0.030, 0.055, 0.012);
+        earCuff.rotation.set(0.25, side * 0.55, side * -0.35);
+        markDetail(earCuff, `Overhaul_KittyEarCuff_${side}`);
+        ear.add(earCuff);
+      }
+    }
+
     // Pink's signature Pearl-Gold Starlight Tiara Jewel perched cleanly on EarBow
     if (spec.style === 'star_tiara') {
       const bow = root.getObjectByName('EarBow');
@@ -606,9 +641,25 @@ export function attachKittyUpgrades(root: THREE.Object3D, catId: CatId): void {
     gemHost.add(moteOrbit);
   }
 
-  // 4. Per-Cat Signature Sculpted Hero Collar / Back Mantle on Body (moves naturally with walk & sit!)
+  // 4. Plush 3D Velvet Chest Fluff Tuft & Per-Cat Signature Sculpted Hero Collar Mantle on Body
   const body = root.getObjectByName('Body');
   if (body) {
+    // Soft sculpted 3-lobe plush chest tuft right beneath the collar medallion
+    const fluffMat = makeVelvetClothMat(0xfff5e8, pal.sheenHex);
+    const fluffGroup = new THREE.Group();
+    fluffGroup.position.set(0, 0.035, 0.245);
+    const centerTuft = new THREE.Mesh(new THREE.ConeGeometry(0.056, 0.115, 7), fluffMat);
+    centerTuft.rotation.x = Math.PI - 0.18;
+    fluffGroup.add(centerTuft);
+    for (const side of [-1, 1] as const) {
+      const sideTuft = new THREE.Mesh(new THREE.ConeGeometry(0.040, 0.088, 6), fluffMat);
+      sideTuft.position.set(side * 0.044, 0.012, -0.010);
+      sideTuft.rotation.set(Math.PI - 0.22, 0, side * 0.34);
+      fluffGroup.add(sideTuft);
+    }
+    markDetail(fluffGroup, 'Overhaul_KittyChestFluff');
+    body.add(fluffGroup);
+
     if (spec.style === 'leader_cape') {
       // Red: Sculpted crimson-and-gold Hero Leader Mini-Capelet draped across upper back
       const capeGroup = new THREE.Group();
@@ -777,6 +828,68 @@ export function attachHeroUpgrades(root: THREE.Object3D, catId: CatId): void {
     markDetail(crestGroup, 'Overhaul_HeroVCrown');
     tagAnimNode(crestHalo, 'halo');
     crestGem.add(crestGroup);
+  }
+
+  // 2b. Sculpted Super-Sentai Chestplate V-Sash, Collar Gorget & Henshin Morpher Belt on Torso
+  const torso = root.getObjectByName('Torso');
+  if (torso) {
+    const chestArmorGroup = new THREE.Group();
+    const chestWingGeo = buildBeveledFinGeometry(0.195, 0.068, 0.022, 0.115, 0.018, 0.004);
+    for (const side of [-1, 1] as const) {
+      // Twin swept beveled metallic-gold pectoral V-sash armor plates framing the chest core
+      const sash = new THREE.Mesh(chestWingGeo, goldMat);
+      sash.position.set(side * 0.045, 0.34, 0.145);
+      sash.scale.x = side;
+      sash.rotation.set(0.08, side * -0.26, side * 0.12);
+      chestArmorGroup.add(sash);
+
+      // Raised collar gorget armor blades flanking the neck
+      const collarBlade = new THREE.Mesh(
+        buildBeveledFinGeometry(0.095, 0.045, 0.016, 0.062, 0.014, 0.003),
+        armorMat
+      );
+      collarBlade.position.set(side * 0.115, 0.50, 0.04);
+      collarBlade.scale.x = side;
+      collarBlade.rotation.set(0.15, side * -0.42, side * 0.25);
+      chestArmorGroup.add(collarBlade);
+    }
+
+    // Hexagonal Gold Henshin-Belt Morpher Buckle with glowing core at waist
+    const beltGroup = new THREE.Group();
+    beltGroup.position.set(0, 0.055, 0.155);
+    const beltBezel = new THREE.Mesh(buildHexBezelGeometry(0.072, 0.044, 0.020), goldMat);
+    const beltCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.032, 0), energyMat);
+    beltCore.position.z = 0.012;
+    beltGroup.add(beltBezel, beltCore);
+    chestArmorGroup.add(beltGroup);
+
+    markDetail(chestArmorGroup, 'Overhaul_HeroChestPlate');
+    torso.add(chestArmorGroup);
+  }
+
+  // 2c. Sculpted Helmet Ear-Fin Blades & Cheek Vent Guards on Head
+  const heroHead = root.getObjectByName('Head');
+  if (heroHead) {
+    const helmExtras = new THREE.Group();
+    const earBladeGeo = buildBeveledFinGeometry(0.11, 0.036, 0.010, 0.085, 0.012, 0.003);
+    for (const side of [-1, 1] as const) {
+      const eBlade = new THREE.Mesh(earBladeGeo, goldMat);
+      eBlade.position.set(side * 0.145, 0.19, 0.01);
+      eBlade.scale.x = side;
+      eBlade.rotation.set(0.06, side * -0.45, side * 0.22);
+      helmExtras.add(eBlade);
+
+      const cheekVent = new THREE.Mesh(
+        buildBeveledFinGeometry(0.068, 0.026, 0.010, -0.018, 0.010, 0.002),
+        goldMat
+      );
+      cheekVent.position.set(side * 0.135, 0.02, 0.11);
+      cheekVent.scale.x = side;
+      cheekVent.rotation.y = side * -0.62;
+      helmExtras.add(cheekVent);
+    }
+    markDetail(helmExtras, 'Overhaul_HeroHelmetArmor');
+    heroHead.add(helmExtras);
   }
 
   // 3. Layered Beveled Hero Pauldron Wing-Fins on ArmL & ArmR
@@ -985,6 +1098,16 @@ export function attachHeroUpgrades(root: THREE.Object3D, catId: CatId): void {
     }
     const shin = root.getObjectByName(`Shin${sLabel}`);
     if (shin) {
+      // Sculpted beveled front shin greave armor plate with metallic gold ridge
+      const greavePlate = new THREE.Mesh(
+        buildBeveledFinGeometry(0.056, 0.28, 0.14, 0.03, 0.022, 0.005),
+        armorMat
+      );
+      greavePlate.position.set(0, -0.22, 0.082);
+      greavePlate.rotation.y = Math.PI * 0.5;
+      markDetail(greavePlate, `Overhaul_HeroGreavePlate_${sLabel}`);
+      shin.add(greavePlate);
+
       const aFin = new THREE.Mesh(ankleFinGeo, goldMat);
       aFin.position.set(side * 0.065, -0.35, -0.02);
       aFin.scale.x = side;
@@ -1146,6 +1269,26 @@ export function attachMechUpgrades(root: THREE.Object3D, catId: CatId): void {
         body.add(finGroup);
       }
     }
+
+    // 3b. Sculpted Aerospace Side Intake Cowlings & Illuminated Plasma Rib Conduits on Body
+    const podFinGeo = buildBeveledFinGeometry(0.28, 0.34, 0.14, 0.12, 0.48, 0.024);
+    for (const side of [-1, 1] as const) {
+      const sidePod = new THREE.Group();
+      const cowling = new THREE.Mesh(podFinGeo, armorMat);
+      cowling.scale.x = side;
+      sidePod.add(cowling);
+
+      const conduit = new THREE.Mesh(
+        new THREE.BoxGeometry(0.055, 0.065, 0.92),
+        energyMat
+      );
+      conduit.position.set(side * 0.16, 0.04, 0.18);
+      sidePod.add(conduit);
+
+      sidePod.position.set(side * 0.58, 0.14, -0.24);
+      markDetail(sidePod, `Overhaul_MechSidePod_${side}`);
+      body.add(sidePod);
+    }
   }
 
   // 4. Supercharged Shoulder Cannons / Mortars (Red & Green) + Supersonic Turbo Blades (Yellow)
@@ -1256,9 +1399,47 @@ export function attachMechUpgrades(root: THREE.Object3D, catId: CatId): void {
     tailGlow.add(tailGroup);
   }
 
-  // 7. Articulated Leg Knee-Crest Shields & Plasma Front Paw-Claw Sheaths
+  // 7. Sleek Zoids/Voltron Upper-Leg Pauldron Cowlings, Hydraulic Joint Hubs, Lower Spurs & Plasma Paw-Claws
   const kneeShieldGeo = buildBeveledFinGeometry(0.16, 0.14, 0.06, 0.08, 0.032, 0.008);
+  const legPauldronGeo = buildBeveledFinGeometry(0.26, 0.36, 0.16, 0.14, 0.34, 0.022);
+  const lowerSpurGeo = buildBeveledFinGeometry(0.20, 0.10, 0.03, 0.12, 0.04, 0.010);
   for (const legKey of ['LegFL', 'LegFR', 'LegBL', 'LegBR'] as const) {
+    const side = legKey.endsWith('L') ? -1 : 1;
+    const upperLeg = root.getObjectByName(legKey);
+    if (upperLeg) {
+      const legArmor = new THREE.Group();
+      // Swept beveled alloy shoulder/haunch armor pauldron eliminating boxy upper-leg read
+      const pauldron = new THREE.Mesh(legPauldronGeo, armorMat);
+      pauldron.position.set(side * 0.16, 0.06, -0.16);
+      pauldron.scale.x = side;
+      pauldron.rotation.z = side * 0.12;
+      legArmor.add(pauldron);
+
+      // Glowing circular hydraulic servo joint hub mounted on the outer shoulder/hip pivot
+      const hubBezel = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.036, 8, 18), steelMat);
+      hubBezel.position.set(side * 0.28, 0.04, 0.0);
+      hubBezel.rotation.y = Math.PI * 0.5;
+      const hubRing = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.022, 8, 16), goldMat);
+      hubRing.position.set(side * 0.30, 0.04, 0.0);
+      hubRing.rotation.y = Math.PI * 0.5;
+      const hubCore = new THREE.Mesh(new THREE.CircleGeometry(0.095, 14), energyMat);
+      hubCore.position.set(side * 0.315, 0.04, 0.0);
+      hubCore.rotation.y = side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+      legArmor.add(hubBezel, hubRing, hubCore);
+
+      markDetail(legArmor, `Overhaul_MechLegPauldron_${legKey}`);
+      upperLeg.add(legArmor);
+    }
+
+    const lowerLeg = root.getObjectByName(`${legKey}_Lower`);
+    if (lowerLeg) {
+      const spur = new THREE.Mesh(lowerSpurGeo, goldMat);
+      spur.position.set(0, -0.22, -0.18);
+      spur.rotation.y = Math.PI * 0.5;
+      markDetail(spur, `Overhaul_MechLowerSpur_${legKey}`);
+      lowerLeg.add(spur);
+    }
+
     const knee = root.getObjectByName(`${legKey}_KneeCap`);
     if (knee) {
       const crest = new THREE.Mesh(kneeShieldGeo, goldMat);
@@ -1396,6 +1577,51 @@ export function attachMegaZordUpgrades(root: THREE.Object3D): void {
     beltFrame.add(topBar, botBar, centerBuckle);
     markDetail(beltFrame, 'Overhaul_GiantBeltSovereignFrame');
     torso.add(beltFrame);
+
+    // 1b. Master-Grade Sculpted Clavicle Collar Guards, Chest Side Aero-Cowlings & Waist Armor Skirts!
+    const masterTorsoArmor = new THREE.Group();
+    const clavicleGeo = buildBeveledFinGeometry(0.76, 0.28, 0.10, 0.44, 0.22, 0.045);
+    const ribIntakeGeo = buildBeveledFinGeometry(0.32, 1.38, 0.64, 0.10, 0.36, 0.04);
+    const frontSkirtGeo = buildBeveledFinGeometry(0.76, 0.86, 0.54, -0.18, 0.12, 0.028);
+    const sideSkirtGeo = buildBeveledFinGeometry(0.46, 0.88, 0.48, -0.16, 0.56, 0.032);
+    for (const side of [-1, 1] as const) {
+      // Swept gold-trimmed clavicle collar plates rising cleanly at torso corners
+      const clav = new THREE.Mesh(clavicleGeo, goldMat);
+      clav.position.set(side * 1.18, 3.54, 0.58);
+      clav.scale.x = side;
+      clav.rotation.set(0.12, side * -0.22, side * 0.18);
+      masterTorsoArmor.add(clav);
+
+      // Angled mechanical side rib intake cowlings with glowing cyan plasma slits
+      const ribCowl = new THREE.Mesh(ribIntakeGeo, steelMat);
+      ribCowl.position.set(side * 1.72, 2.28, 0.42);
+      ribCowl.scale.x = side;
+      masterTorsoArmor.add(ribCowl);
+
+      const ribSlit = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.92, 0.14), cyanEnergyMat);
+      ribSlit.position.set(side * 1.92, 2.28, 0.62);
+      masterTorsoArmor.add(ribSlit);
+
+      // Gundam-style Front Armored Waist Tassets hanging cleanly below the Sovereign Gold Belt
+      const fSkirt = new THREE.Mesh(frontSkirtGeo, pearlMat);
+      fSkirt.position.set(side * 0.34, -0.18, 0.96);
+      fSkirt.scale.x = side;
+      fSkirt.rotation.x = -0.14;
+      masterTorsoArmor.add(fSkirt);
+
+      const fSkirtTrim = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.09, 0.14), goldMat);
+      fSkirtTrim.position.set(side * 0.70, -0.52, 1.04);
+      masterTorsoArmor.add(fSkirtTrim);
+
+      // Angled Side Hip Armor Skirts flanking the waist
+      const sSkirt = new THREE.Mesh(sideSkirtGeo, goldMat);
+      sSkirt.position.set(side * 1.24, -0.12, -0.22);
+      sSkirt.scale.x = side;
+      sSkirt.rotation.z = side * -0.16;
+      masterTorsoArmor.add(sSkirt);
+    }
+    markDetail(masterTorsoArmor, 'Overhaul_GiantMasterTorsoArmor');
+    torso.add(masterTorsoArmor);
   }
 
   // 2. Head: Monumental Sovereign Solid-Gold Swept V-Crown & Samurai Cheek/Ear Fins
@@ -1434,6 +1660,22 @@ export function attachMegaZordUpgrades(root: THREE.Object3D): void {
     markDetail(crownGroup, 'Overhaul_GiantSovereignCrown');
     tagAnimNode(gemHalo, 'halo');
     head.add(crownGroup);
+
+    // Master-Grade Sculpted Cheek-Guard Armor Vents & Glowing Visor Brow Rim on Head
+    const headDetailGroup = new THREE.Group();
+    const cheekFinGeo = buildBeveledFinGeometry(0.32, 0.44, 0.20, -0.12, 0.10, 0.022);
+    for (const side of [-1, 1] as const) {
+      const cheek = new THREE.Mesh(cheekFinGeo, pearlMat);
+      cheek.position.set(side * 0.64, 0.56, 0.58);
+      cheek.scale.x = side;
+      cheek.rotation.y = side * -0.58;
+      headDetailGroup.add(cheek);
+    }
+    const browBar = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.10, 0.16), goldMat);
+    browBar.position.set(0, 0.94, 0.90);
+    headDetailGroup.add(browBar);
+    markDetail(headDetailGroup, 'Overhaul_GiantHeadCheekArmor');
+    head.add(headDetailGroup);
   }
 
   // 3. Monumental 3D Sculpted Gold & Pearl Seraph Wing-Pack + 5-Layer Cascading Plasma Feathers!
@@ -1618,9 +1860,24 @@ export function attachMegaZordUpgrades(root: THREE.Object3D): void {
     markDetail(cuffRing, 'Overhaul_GiantCuff_ForearmL');
     tagAnimNode(cuffRing, 'reactor_inner');
     forearmL.add(cuffRing);
+
+    // Giant Glowing Circular Hydraulic Elbow Joint Hub on ForearmL
+    const elbowHubL = new THREE.Group();
+    elbowHubL.position.set(-0.68, -0.06, 0);
+    const hubSteelL = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.085, 8, 20), steelMat);
+    hubSteelL.rotation.y = Math.PI * 0.5;
+    const hubGoldL = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.045, 8, 18), goldMat);
+    hubGoldL.rotation.y = Math.PI * 0.5;
+    hubGoldL.position.x = -0.04;
+    const hubCoreL = new THREE.Mesh(new THREE.CircleGeometry(0.23, 16), cyanEnergyMat);
+    hubCoreL.rotation.y = -Math.PI * 0.5;
+    hubCoreL.position.x = -0.065;
+    elbowHubL.add(hubSteelL, hubGoldL, hubCoreL);
+    markDetail(elbowHubL, 'Overhaul_GiantElbowHubL');
+    forearmL.add(elbowHubL);
   }
 
-  // Right Forearm: Sleek Flush Vambrace Armor Ridge + Dual-Layer Gauntlet
+  // Right Forearm: Sleek Flush Vambrace Armor Ridge + Hydraulic Elbow Hub + Dual-Layer Gauntlet
   const forearmR = root.getObjectByName('ForearmR');
   if (forearmR) {
     const vambraceFin = new THREE.Mesh(
@@ -1643,6 +1900,21 @@ export function attachMegaZordUpgrades(root: THREE.Object3D): void {
     markDetail(cuffRing, 'Overhaul_GiantCuff_ForearmR');
     tagAnimNode(cuffRing, 'reactor_outer');
     forearmR.add(cuffRing);
+
+    // Giant Glowing Circular Hydraulic Elbow Joint Hub on ForearmR
+    const elbowHubR = new THREE.Group();
+    elbowHubR.position.set(0.68, -0.06, 0);
+    const hubSteelR = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.085, 8, 20), steelMat);
+    hubSteelR.rotation.y = Math.PI * 0.5;
+    const hubGoldR = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.045, 8, 18), goldMat);
+    hubGoldR.rotation.y = Math.PI * 0.5;
+    hubGoldR.position.x = 0.04;
+    const hubCoreR = new THREE.Mesh(new THREE.CircleGeometry(0.23, 16), goldEnergyMat);
+    hubCoreR.rotation.y = Math.PI * 0.5;
+    hubCoreR.position.x = 0.065;
+    elbowHubR.add(hubSteelR, hubGoldR, hubCoreR);
+    markDetail(elbowHubR, 'Overhaul_GiantElbowHubR');
+    forearmR.add(elbowHubR);
   }
 
   // 6. Legs: Integrated Armored Beast-Knee Brow Chevrons & Dual Rear Calf Stabilizer Thrusters!
@@ -1662,6 +1934,27 @@ export function attachMegaZordUpgrades(root: THREE.Object3D): void {
       }
       markDetail(kneeCrestGroup, `Overhaul_GiantKneeCrest_${side}`);
       shin.add(kneeCrestGroup);
+
+      // Sculpted Master-Grade Outer Calf Aero-Fins & Armored Ankle Collar Guards
+      const calfFinGroup = new THREE.Group();
+      const outerFin = new THREE.Mesh(
+        buildBeveledFinGeometry(0.42, 1.32, 0.44, -0.22, 0.14, 0.032),
+        side < 0 ? blueArmorMat : goldMat
+      );
+      outerFin.position.set(side * 0.72, -1.18, -0.06);
+      outerFin.scale.x = side;
+      outerFin.rotation.y = side * -0.18;
+      calfFinGroup.add(outerFin);
+
+      const ankleCollar = new THREE.Mesh(
+        new THREE.BoxGeometry(1.56, 0.16, 1.62),
+        goldMat
+      );
+      ankleCollar.position.set(0, -2.04, 0.06);
+      calfFinGroup.add(ankleCollar);
+
+      markDetail(calfFinGroup, `Overhaul_GiantShinGreaves_${side}`);
+      shin.add(calfFinGroup);
 
       // Dual Rear Calf Maneuvering Thrusters with gold collars, spinning turbines & plasma plumes!
       if (spec.hasCalfThrusters) {

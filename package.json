@@ -7,10 +7,10 @@
   "type": "module",
   "main": "electron-main.cjs",
   "scripts": {
-    "dev": "vite --host",
+    "dev": "vite --port=3000 --host=0.0.0.0",
     "lint": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview --host",
+    "preview": "vite preview --port=3000 --host=0.0.0.0",
     "icons": "node scripts/generate-icons.mjs",
     "build:exe": "npm run build && node scripts/build-exe.mjs",
     "build:apk": "npm run build && npx cap sync android && node scripts/build-apk.mjs",

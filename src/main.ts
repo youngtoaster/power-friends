@@ -1,3 +1,4 @@
+import { loadCityArt } from './cityArt';
 import { Hangar } from './hangar';
 import { buildSquad, type Team } from './squad';
 import * as THREE from 'three';
@@ -148,9 +149,9 @@ const ComicGradeShader = {
 
       // Balanced comfortable Pixar color harmony without highlight glare
       float lum = dot(col, vec3(0.299, 0.587, 0.114));
-      col = mix(vec3(lum), col, 1.12);
-      vec3 coolShadow = vec3(0.94, 0.96, 1.04);
-      vec3 warmHigh = vec3(0.99, 0.985, 0.96);
+      col = mix(vec3(lum), col, 1.035);
+      vec3 coolShadow = vec3(0.89, 0.965, 1.075);
+      vec3 warmHigh = vec3(1.045, 1.005, 0.942);
       col *= mix(coolShadow, warmHigh, smoothstep(0.20, 0.85, lum));
       col = clamp((col - 0.5) * 1.02 + 0.5, 0.0, 1.0);
 
@@ -460,13 +461,14 @@ class PowerFriendsGame {
       this.syncUi();
     });
 
-    const [models,dogs] = await Promise.all([loadAllModels(),buildSquad('dogs')]);
+    const [models,dogs,city,bay] = await Promise.all([loadAllModels(),buildSquad('dogs'),loadCityArt(),
+      new THREE.TextureLoader().loadAsync('assets/squad/bay.webp')]);
     this.models = models;
     this.squads = {cats: models, dogs};
 
     // Build Open-World Town using sculpted props & anisotropic textures
     const maxAniso = Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
-    this.world = buildTownWorld(this.models, maxAniso, dogs.armorMap);
+    this.world = buildTownWorld(this.models, city, maxAniso, dogs.armorMap);
     this.scene.add(this.world.group);
     this.applyDayNightVisuals();
 
@@ -601,7 +603,7 @@ class PowerFriendsGame {
       },
     });
 
-    this.hangar = new Hangar(this.squads,this.scene.environment);
+    this.hangar = new Hangar(this.squads,this.scene.environment,bay);
     document.getElementById('boot')?.remove();
     // Hydrate saved progress asynchronously
     loadProgress().then((prog) => {

@@ -1,0 +1,321 @@
+/* Midnight enamel and brass match the helmet rims and city launch pad. */
+#ui-root .pf-panel,
+#ui-root .pf-modal-card,
+#ui-root .clash-card {
+  background: linear-gradient(116deg, #173654f5, #071429fa 46%, #112844f7);
+  border: 1px solid #7594af88;
+  border-radius: 9px;
+  box-shadow:
+    inset 0 1px #dff7ff3d,
+    0 3px 0 #081327,
+    0 9px 28px #02081759;
+}
+#ui-root .pf-modal-backdrop {
+  background:
+    linear-gradient(#04102499, #040b1bdd),
+    url(/assets/city/poster.webp) center/cover;
+}
+#ui-root .pf-modal-card {
+  border-top: 3px solid #f2bc5c;
+  background:
+    linear-gradient(135deg, #081528dd, #061324fb 64%),
+    url(/assets/squad/bay.webp) center/cover;
+}
+#ui-root .pf-modal-title {
+  color: #ffda86;
+  text-shadow:
+    0 2px #823c20,
+    0 4px #050b16;
+}
+#ui-root .pf-btn {
+  border-radius: 6px;
+  box-shadow:
+    inset 0 1px #ffffff3b,
+    0 2px 0 #030e24;
+}
+#ui-root .pf-btn-blue,
+#ui-root .pf-btn-emerald {
+  background: linear-gradient(#23649a, #113767);
+  border-color: #4bb4f5;
+}
+#ui-root .pf-btn-hero {
+  background: linear-gradient(#d72341, #871932);
+  border-color: #ff8569;
+}
+#ui-root .pf-btn-gold,
+#ui-root #pause-resume {
+  background: linear-gradient(#fff2b0, #eca036);
+  border-color: #ffe4a5;
+  color: #201633;
+  text-shadow: none;
+}
+#ui-root .pf-btn:hover:not(:disabled) {
+  filter: brightness(1.18);
+}
+#ui-root .pf-btn:focus-visible,
+#ui-root .hangar button:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+#ui-root #hud-p1-card {
+  border-left: 4px solid var(--hero-accent);
+  position: relative;
+}
+#ui-root .hud-hp-track {
+  position: relative;
+  transform: skewX(-12deg);
+  border-radius: 2px;
+}
+#ui-root .hud-hp-track::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 2px), #0005 calc(10% - 2px) 10%);
+}
+#hud-boss-wrap {
+  position: relative;
+  padding-left: 62px !important;
+  border-left: 3px solid #ff6f85 !important;
+}
+#hud-boss-wrap::before,
+#hud-desktop-acts button::before,
+.touch-act-btn::before,
+.clash-card #clash-title::before {
+  content: '';
+  display: block;
+  flex: none;
+  width: 29px;
+  height: 29px;
+  border-radius: 7px;
+  background: #061022 url(/assets/city/icons.webp) var(--icon-pos, 0 0) / 300% 300%;
+  box-shadow: 0 0 0 1px #a1dafa66;
+}
+#hud-boss-wrap::before {
+  position: absolute;
+  left: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  --icon-pos: 0% 100%;
+}
+#hud-boss-wrap[data-kind='math_boss']::before,
+.clash-card[data-kind='math_boss'] #clash-title::before {
+  --icon-pos: 50% 100%;
+}
+#hud-boss-wrap[data-kind='word_boss']::before,
+.clash-card[data-kind='word_boss'] #clash-title::before {
+  --icon-pos: 100% 100%;
+}
+.clash-card #clash-title::before {
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 9px;
+}
+#btn-act-mech,
+.touch-actions button:nth-child(2) {
+  --icon-pos: 50% 0%;
+}
+#btn-act-giant,
+.touch-actions button:nth-child(3) {
+  --icon-pos: 100% 0%;
+}
+#btn-act-atk,
+.touch-actions button:nth-child(6) {
+  --icon-pos: 0% 50%;
+}
+.touch-actions button:nth-child(5) {
+  --icon-pos: 50% 50%;
+}
+#ui-root #hud-desktop-acts .pf-btn {
+  padding: 5px 9px !important;
+  background: linear-gradient(135deg, #163857, #08172c);
+  color: #fff;
+  border-color: #829dbf;
+  text-shadow: none;
+}
+#ui-root #hud-desktop-acts .pf-kbd {
+  order: 3;
+  color: #ffda85;
+}
+#ui-root #hud-squad-bar {
+  padding: 5px;
+  gap: 5px;
+}
+#ui-root .pf-squad-btn {
+  border-radius: 5px;
+  gap: 6px;
+  padding: 3px 8px 3px 3px;
+}
+#ui-root .pf-squad-btn.is-active {
+  background: linear-gradient(110deg, #315372, #17233e);
+  box-shadow: inset 0 -2px #ffd077;
+}
+#ui-root .pf-squad-dot {
+  width: 34px;
+  height: 34px;
+  border-radius: 4px;
+  box-shadow: none;
+  flex: none;
+}
+#ui-root .touch-actions .touch-act-btn {
+  flex-direction: column;
+  gap: 1px;
+  background: #06152bef !important;
+  border: 2px solid #a5d9f6;
+  color: white !important;
+  font-size: 10px;
+  text-shadow: 0 1px 2px black;
+}
+#ui-root .touch-act-btn::before {
+  width: 25px;
+  height: 25px;
+  box-shadow: none;
+}
+#ui-root .touch-act-btn.primary {
+  border-color: #ffbc58;
+}
+#ui-root .touch-act-btn.primary::before {
+  width: 32px;
+  height: 32px;
+}
+#ui-root .touch-stick-zone {
+  background: repeating-radial-gradient(circle, #061c356e 0 17px, #81c6eb66 18px 19px);
+  border-color: #7cc5ec;
+}
+#ui-root .touch-stick-knob {
+  background: radial-gradient(circle at 38% 25%, #fff1b5, #da8824 70%);
+  border-color: #ffde86;
+}
+#ui-root .mission-end .pf-modal-card {
+  padding-top: clamp(85px, 24vh, 170px) !important;
+  background:
+    linear-gradient(transparent 0%, #081327 48%),
+    url(/assets/city/poster.webp) center top/100% auto no-repeat,
+    #081327;
+}
+@media (max-width: 930px), (max-height: 540px) {
+  #ui-root .mission-top {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px !important;
+  }
+  #ui-root .mission-center {
+    grid-row: 2;
+    grid-column: 1/-1;
+    justify-self: center;
+    width: min(310px, 88vw);
+    gap: 4px !important;
+  }
+  #ui-root .mission-tools {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  #ui-root #hud-p1-card {
+    min-width: 0 !important;
+    width: 100%;
+    max-width: 226px !important;
+    padding: 7px !important;
+  }
+  #ui-root #hud-p1-name {
+    font-size: 17px !important;
+  }
+  #ui-root #hud-p1-form {
+    font-size: 9px !important;
+  }
+  #ui-root .mission-tools .pf-btn {
+    padding: 4px 6px !important;
+    font-size: 10px !important;
+    min-height: 30px;
+  }
+  #ui-root #hud-boss-wrap {
+    padding: 5px 9px 5px 43px !important;
+  }
+  #hud-boss-wrap::before {
+    width: 30px;
+    height: 30px;
+  }
+  #ui-root #hud-boss-name {
+    font-size: 15px !important;
+  }
+  #ui-root .hud-meta-line {
+    font-size: 9px;
+    gap: 3px;
+    flex-wrap: wrap;
+  }
+  #ui-root #hud-objective,
+  #ui-root #hud-p2-controls {
+    display: none !important;
+  }
+  #ui-root #hud-p2-card {
+    min-width: 0 !important;
+    width: 100%;
+    padding: 4px 7px !important;
+  }
+  #ui-root .pf-squad-btn {
+    flex-direction: column;
+    font-size: 9px;
+    padding: 2px 3px;
+    gap: 2px;
+  }
+  #ui-root .pf-squad-dot {
+    width: 26px;
+    height: 26px;
+  }
+  #ui-root #hud-squad-bar {
+    gap: 3px;
+    flex-wrap: nowrap;
+  }
+  #ui-root #hud-toast {
+    font-size: 16px !important;
+    padding: 4px 10px !important;
+  }
+}
+@media (max-height: 540px) and (min-width: 690px) {
+  #ui-root .mission-top {
+    display: flex !important;
+  }
+  #ui-root .mission-center {
+    max-width: 32vw !important;
+  }
+  #ui-root #hud-desktop-acts {
+    display: none !important;
+  }
+}
+@media (max-width: 680px) and (orientation: portrait) {
+  #ui-root .mission-tools > div:first-child {
+    gap: 4px !important;
+  }
+  #ui-root .mission-tools button svg {
+    width: 14px;
+    height: 14px;
+  }
+  #ui-root #hud-p2-name {
+    font-size: 14px !important;
+  }
+  #ui-root #hud-clock {
+    font-size: 9px;
+  }
+  #ui-root #hud-squad-bar {
+    max-width: 99vw;
+  }
+}
+@media (max-width: 680px) {
+  body:has(.touch-pad-layer:not([style*='display: none'])) #ui-root #hud-bottom-wrap {
+    margin-bottom: 152px !important;
+  }
+}
+@media (max-width: 680px) and (max-height: 520px) {
+  #ui-root .pf-squad-btn {
+    font-size: 0;
+    padding: 2px;
+    gap: 0;
+  }
+  #ui-root #hud-squad-bar {
+    padding: 3px;
+  }
+  body:has(.touch-pad-layer:not([style*='display: none'])) #ui-root #hud-bottom-wrap {
+    margin-bottom: 0 !important;
+    transform: translateX(-24px);
+  }
+}

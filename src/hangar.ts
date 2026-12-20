@@ -7,22 +7,7 @@ import './hangar.css';
 type Squad = Awaited<ReturnType<typeof buildSquad>>;
 type View = FormMode | 'giant';
 const forms: View[] = ['kitty', 'hero', 'mech', 'giant'];
-const portraits = {
-  cats: [
-    [229, 312],
-    [628, 295],
-    [1027, 291],
-    [1403, 313],
-    [1809, 297],
-  ],
-  dogs: [
-    [254, 407],
-    [649, 395],
-    [1024, 372],
-    [1396, 411],
-    [1793, 355],
-  ],
-};
+import { setPortrait } from './portraits';
 export class Hangar {
   team: Team = 'cats';
   id: CatId = 'red';
@@ -39,6 +24,7 @@ export class Hangar {
   constructor(
     private squads: Record<Team, Squad>,
     environment: T.Texture | null,
+    bay: T.Texture,
   ) {
     const panel = this.panel;
     panel.className = 'hangar';
@@ -85,7 +71,7 @@ export class Hangar {
         }),
     );
     this.scene.environment = environment;
-    this.scene.environmentIntensity = 0.52;
+    this.scene.environmentIntensity = 0.46;
     this.scene.background = new T.Color(0x080f20);
     this.scene.add(this.turntable, this.lights, new T.HemisphereLight(0xc8eaff, 0x9890ad, 1.05));
     for (const [color, intensity, x, y, z] of [
@@ -97,23 +83,11 @@ export class Hangar {
       light.position.set(x, y, z);
       this.scene.add(light);
     }
+
+    bay.colorSpace = T.SRGBColorSpace;
     const wall = new T.Mesh(
-      new T.PlaneGeometry(30, 18),
-      new T.ShaderMaterial({
-        uniforms: { accent: { value: this.accent } },
-        vertexShader:
-          'varying vec2 p;void main(){p=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-        fragmentShader: `varying vec2 p;uniform vec3 accent;
-      void main(){
-        float r=length(p);
-        vec3 col=vec3(.026,.055,.105)+vec3(.14,.24,.34)*exp(-r*r*.12);
-        col+=accent*.22*exp(-r*r*.18);
-        col+=vec3(.12,.23,.32)*smoothstep(.987,1.,cos(p.x*3.2))*.38;
-        col+=vec3(.26,.46,.58)*(1.-smoothstep(.0,.018,abs(r-2.05)));
-        col+=vec3(.28,.58,.8)*exp(-abs(r-2.05)*18.)*.25;
-        gl_FragColor=vec4(col,1.);
-      }`,
-      }),
+      new T.PlaneGeometry(15.1, 8.5),
+      new T.MeshBasicMaterial({ map: bay, toneMapped: false, color: 0xbfcadb }),
     );
     wall.position.set(0, 1, -3);
     this.scene.add(wall);
@@ -159,20 +133,20 @@ export class Hangar {
     const group = jointForView(models, form, id);
     this.model = group.clone();
     this.turntable.add(this.model);
-    this.yaw = form === 'hero' ? -0.34 : form === 'giant' ? -0.22 : -0.78;
+    this.yaw = form === 'hero' ? -0.34 : form === 'giant' ? -0.22 : form === 'kitty' ? -0.5 : -0.78;
     const size = { hero: 1, kitty: team === 'dogs' ? 1.69 : 1.94, mech: 0.45, giant: 0.165 }[form];
     this.turntable.scale.setScalar(size);
-    this.accent.set(s.colorNum);
+    this.accent.set(id === 'red' && team === 'dogs' ? s.accentHex : s.colorNum);
+    for (const light of this.lights.children) {
+      (light as T.Mesh<T.RingGeometry, T.MeshBasicMaterial>).material.color
+        .copy(this.accent)
+        .lerp(new T.Color(0xffffff), 0.28);
+    }
     panel.querySelector('b')!.textContent = form === 'giant' ? 'Power Titan' : s.name;
     panel.querySelector('.identity span')!.textContent =
       form === 'hero' ? s.weaponName : form === 'mech' ? s.mechName : form === 'giant' ? 'Combined form' : s.role;
     panel.querySelectorAll<HTMLButtonElement>('.faces button').forEach((b, i) => {
-      const [x, y] = portraits[team][i],
-        width = team === 'cats' ? 149 : 139;
-      b.style.backgroundImage = 'url(assets/squad/' + (team === 'cats' ? 'cat' : 'dog') + '-armor.webp)';
-      b.style.backgroundSize = 204800 / width + '% auto';
-      b.style.backgroundPosition =
-        ((x - width / 2) / (2048 - width)) * 100 + '% ' + ((y - width / 2) / (1143 - width)) * 100 + '%';
+      setPortrait(b, team, i);
       b.setAttribute('aria-label', teams[team][order[i]].name);
     });
     for (const [key, index] of [

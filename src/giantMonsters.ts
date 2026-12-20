@@ -1,3 +1,4 @@
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import * as THREE from 'three';
 import { getMechPanelBumpTexture } from './artOverhaul';
 
@@ -195,6 +196,31 @@ function addOutline(mesh: THREE.Mesh, thickness = 1.042): void {
   mesh.add(outline);
 }
 
+function buildMask(head:THREE.Group,book:boolean){
+  const rim=new THREE.MeshStandardMaterial({color:book?0xf9af3c:0x482396,metalness:.65,roughness:.28});
+  const glow=new THREE.MeshBasicMaterial({color:book?0xffe78b:0xc5ff51});
+  const ink=new THREE.MeshStandardMaterial({color:0x0c1025});
+  const jaw=new THREE.Mesh(new RoundedBoxGeometry(1.68,.42,.21,2,.09),ink);
+  jaw.position.set(0,.31,1.16);
+  head.add(jaw);
+  for(let k=-3;k<=3;k++){
+    const tooth=new THREE.Mesh(new THREE.ConeGeometry(.124,.213,4),glow);
+    tooth.position.set(k*.215,.318+(k%2===0?.052:-.052),1.264);
+    tooth.rotation.z=k%2===0?Math.PI:0;
+    head.add(tooth);
+  }
+  for(const side of [-1,1]){
+    const brow=new THREE.Mesh(new RoundedBoxGeometry(1.22,.21,.37,2,.06),rim);
+    brow.position.set(side*.585,1.54,1.16);brow.rotation.z=side*.29;head.add(brow);
+    const vent=new THREE.Mesh(new THREE.CylinderGeometry(.49,.49,.22,12),rim);
+    vent.rotation.z=Math.PI/2;vent.position.set(side*1.24,1,0);head.add(vent);
+    for(let k=0;k<3;k++){
+      const strip=new THREE.Mesh(new THREE.BoxGeometry(.07,.084,.59),glow);
+      strip.position.set(side*1.35,.81+k*.19,0);head.add(strip);
+    }
+  }
+}
+
 /**
  * Builds the ~9.8m Giant Math Monster (composite articulated cyber-kaiju with
  * glowing calculator visor, chalkboard chest core, abacus pauldrons, and orbiting math runes).
@@ -301,7 +327,7 @@ export function createGiantMathMonster(): THREE.Group {
     torso.add(bar);
   }
 
-  const chest = new THREE.Mesh(new THREE.BoxGeometry(4.4, 3.3, 2.75), purpleArmor);
+  const chest = new THREE.Mesh(new RoundedBoxGeometry(4.4, 3.3, 2.75, 2, .26), purpleArmor);
   chest.position.set(0, 2.45, 0);
   chest.castShadow = true;
   addOutline(chest);
@@ -335,7 +361,7 @@ export function createGiantMathMonster(): THREE.Group {
   head.name = 'Head';
   head.position.set(0, 4.35, 0.2);
 
-  const skull = new THREE.Mesh(new THREE.BoxGeometry(2.45, 1.95, 2.2), purpleArmor);
+  const skull = new THREE.Mesh(new RoundedBoxGeometry(2.45, 1.95, 2.2, 2, .26), purpleArmor);
   skull.position.set(0, 0.95, 0);
   skull.castShadow = true;
   addOutline(skull);
@@ -345,6 +371,7 @@ export function createGiantMathMonster(): THREE.Group {
   visor.position.set(0, 1.08, 1.08);
   head.add(visor);
 
+  buildMask(head,false);
   // Glowing Horns
   for (const side of [-1, 1]) {
     const horn = new THREE.Mesh(new THREE.ConeGeometry(0.36, 1.55, 5), limeGlow);
@@ -535,7 +562,7 @@ export function createGiantWordMonster(): THREE.Group {
   addOutline(pelvis);
   torso.add(pelvis);
 
-  const chest = new THREE.Mesh(new THREE.BoxGeometry(4.5, 3.35, 2.8), orangeArmor);
+  const chest = new THREE.Mesh(new RoundedBoxGeometry(4.5, 3.35, 2.8, 2, .26), orangeArmor);
   chest.position.set(0, 2.48, 0);
   chest.castShadow = true;
   addOutline(chest);
@@ -581,7 +608,7 @@ export function createGiantWordMonster(): THREE.Group {
   head.name = 'Head';
   head.position.set(0, 4.35, 0.2);
 
-  const skull = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.95, 2.25), tealArmor);
+  const skull = new THREE.Mesh(new RoundedBoxGeometry(2.5, 1.95, 2.25, 2, .26), tealArmor);
   skull.position.set(0, 0.95, 0);
   skull.castShadow = true;
   addOutline(skull);
@@ -591,6 +618,7 @@ export function createGiantWordMonster(): THREE.Group {
   visor.position.set(0, 1.08, 1.12);
   head.add(visor);
 
+  buildMask(head,true);
   // Open Storybook Crest on Crown
   for (const side of [-1, 1]) {
     const page = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.22, 1.65), creamPage);

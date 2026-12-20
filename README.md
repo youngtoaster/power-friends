@@ -22,6 +22,12 @@ In WebRTC co-op, the host picks the squad. Both players should use the same buil
 
 ![Power Friends hangar](docs/hangar.jpg)
 
+## City artwork
+
+The hangar and city share the same articulated squad models. Look for the paw crest in the plaza, the two leaders on city billboards, and illuminated shops at night. The illustrated action icons also appear on touch controls.
+
+![Red Cat and the squad on the launch pad](docs/city.jpg)
+
 ## Downloads (Standalone Releases)
 Download the latest standalone binaries from [GitHub Releases](https://github.com/youngtoaster/power-friends/releases):
 - **Windows**: `POWER-FRIENDS-v<version>-Windows.exe` (single portable executable — double-click and play)

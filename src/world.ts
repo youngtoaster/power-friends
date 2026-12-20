@@ -1,3 +1,4 @@
+import { launchPad, type CityArt } from './cityArt';
 import { helmets, order, teams, type Team } from './squad';
 import * as THREE from 'three';
 import { BuildingBox, DestructibleProp, PropKind } from './types';
@@ -5,18 +6,7 @@ import type { DayNightSample } from './dayNightCycle';
 import { applyComicRimShader, createContactShadowMesh, getComicGradientMap, LoadedModels } from './models';
 import {
   createFacadeBumpTexture,
-  createOverhauledArtDecoFacade,
-  createOverhauledBrickFacade,
-  createOverhauledClassicFacade,
-  createOverhauledGlassFacade,
-  createOverhauledGrassTexture,
-  createOverhauledMedallionTexture,
-  createOverhauledPlazaTexture,
-  createOverhauledRoadTexture,
-  createOverhauledRooftopTexture,
   createOverhauledSkylineTexture,
-  createOverhauledStorefrontFacade,
-  createOverhauledStorefrontTheme,
   createRoadBumpTexture,
 } from './artOverhaul';
 
@@ -923,60 +913,27 @@ function createComicSkyDome(): { mesh: THREE.Mesh; uniforms: ComicSkyUniforms } 
         cloudCol += sunGlowColor * sunAzGlow * cloudShade * 0.18;
         col = mix(col, cloudCol, cloudMask * mix(0.84, 0.56, nightMix));
 
+        // Wind-driven clouds in dome space. A second offset sample shades
+        // the bases, and the edge nearest the sun picks up the sunset color.
+        vec2 windUV=dir.xz/(h+.2)*2.6+vec2(uTime*.011,0.);
+        float density=.56*valueNoise(windUV)+.27*valueNoise(windUV*2.25)
+          +.12*valueNoise(windUV*5.8)+.05*valueNoise(windUV*14.);
+        float coverage=smoothstep(.48,.65,density)*smoothstep(.1,.33,h);
+        float shade=valueNoise(windUV+.15*sunXZ);
+        vec3 vapor=mix(cloudTopColor,cloudShadeColor,smoothstep(.53,.91,shade)*.69);
+        vapor+=sunGlowColor*sunAzGlow*(1.-smoothstep(.49,.64,density))*.78;
+        col=mix(col,vapor,coverage*(.92-.53*nightMix));
         // High wispy cirrus bands
         float uNoise = valueNoise(vec2((az - uTime * 0.004) * 4.2 + 9.2, h * 15.0));
         float uMask = smoothstep(0.58, 0.68, uNoise) * smoothstep(0.18, 0.30, h) * (1.0 - smoothstep(0.48, 0.62, h));
         col = mix(col, cloudTopColor, uMask * mix(0.62, 0.24, nightMix));
 
         gl_FragColor = vec4(col, 1.0);
+        #include <colorspace_fragment>
       }
     `,
   });
   return { mesh: new THREE.Mesh(skyGeo, skyMat), uniforms };
-}
-
-/**
- * Luminous Backlit Stylized Cumulus Cloud Material (warm cream tops, airy sky-blue underside,
- * golden silver-lining rim toward the sun — zero dark grey polyhedron shading!).
- */
-function createStylizedCloudMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      uSunDir: { value: WORLD_SUN_DIR.clone() },
-      uTopColor: { value: new THREE.Color(0xfffef8) },
-      uShadeColor: { value: new THREE.Color(0xc2e2ff) },
-      uRimColor: { value: new THREE.Color(0xffe9b5) },
-    },
-    vertexShader: `
-      varying vec3 vWorldNormal;
-      varying vec3 vWorldPos;
-      void main() {
-        vWorldNormal = normalize(mat3(modelMatrix) * normal);
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: `
-      uniform vec3 uSunDir;
-      uniform vec3 uTopColor;
-      uniform vec3 uShadeColor;
-      uniform vec3 uRimColor;
-      varying vec3 vWorldNormal;
-      varying vec3 vWorldPos;
-      void main() {
-        vec3 n = normalize(vWorldNormal);
-        vec3 v = normalize(cameraPosition - vWorldPos);
-        float ndotl = dot(n, normalize(uSunDir)) * 0.5 + 0.5;
-        float upMix = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
-        float lit = smoothstep(0.24, 0.78, ndotl * 0.62 + upMix * 0.48);
-        vec3 col = mix(uShadeColor, uTopColor, lit);
-        float rim = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 2.2);
-        col += uRimColor * rim * 0.24;
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
-  });
 }
 
 /**
@@ -1089,7 +1046,7 @@ function createFountainWaterMaterial(): { mat: THREE.ShaderMaterial; uTime: { va
   return { mat, uTime };
 }
 
-export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor?: THREE.Texture): TownWorld {
+export function buildTownWorld(models: LoadedModels, art: CityArt, maxAnisotropy = 8, dogArmor?: THREE.Texture): TownWorld {
   const group = new THREE.Group();
   const buildings: BuildingBox[] = [];
   const props: DestructibleProp[] = [];
@@ -1139,7 +1096,6 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
   const bounds = 138;
   const grad = getComicGradientMap();
 
-  const driftingClouds: Array<{ obj: THREE.Object3D; basePos: THREE.Vector3; speed: number; phase: number }> = [];
   const spinningFans: THREE.Object3D[] = [];
   const blinkingBeacons: Array<{ mat: THREE.MeshBasicMaterial; phase: number }> = [];
   const animatedWaterJets: THREE.Object3D[] = [];
@@ -1148,52 +1104,8 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
   const sky = createComicSkyDome();
   group.add(sky.mesh);
 
-  const cloudMat = createStylizedCloudMaterial();
-  const cloudGeoCache = [
-    new THREE.IcosahedronGeometry(7.2, 2),
-    new THREE.IcosahedronGeometry(5.4, 2),
-    new THREE.IcosahedronGeometry(5.8, 2),
-    new THREE.IcosahedronGeometry(4.8, 2),
-    new THREE.IcosahedronGeometry(4.0, 2),
-  ];
-  const cloudCoords: Array<[number, number, number, number]> = [
-    [-86, 52, -102, 1.45],
-    [4, 56, -124, 1.9],
-    [88, 50, -92, 1.35],
-    [-112, 52, 20, 1.5],
-    [114, 54, 28, 1.4],
-    [-58, 58, 108, 1.55],
-    [60, 52, 112, 1.35],
-    [-46, 48, -60, 1.15],
-    [48, 49, -56, 1.2],
-  ];
-  cloudCoords.forEach(([cx, cy, cz, cs], ci) => {
-    const cg = new THREE.Group();
-    cg.position.set(cx, cy, cz);
-    const puffs: Array<[number, number, number, number]> = [
-      [0, 0, 0, 0],
-      [-5.6, -1.0, 0.8, 1],
-      [6.0, -0.8, -0.7, 2],
-      [1.2, 2.6, 0.3, 3],
-      [-2.8, 1.6, -1.0, 4],
-    ];
-    for (const [px, py, pz, gIdx] of puffs) {
-      const puff = new THREE.Mesh(cloudGeoCache[gIdx], cloudMat);
-      puff.position.set(px * cs, py * cs, pz * cs);
-      puff.scale.set(cs * 1.12, cs * 0.62, cs * 0.95);
-      cg.add(puff);
-    }
-    group.add(cg);
-    driftingClouds.push({
-      obj: cg,
-      basePos: new THREE.Vector3(cx, cy, cz),
-      speed: 0.45 + (ci % 3) * 0.18,
-      phase: ci * 1.4,
-    });
-  });
-
   // 1. Overhauled High-Craft City Asphalt Ground (stylized PBR asphalt catching sunlit road sheen)
-  const roadTex = createOverhauledRoadTexture();
+  const roadTex = art.asphalt;
   roadTex.anisotropy = maxAnisotropy;
   const roadBump = createRoadBumpTexture();
   const groundMat = new THREE.MeshStandardMaterial({
@@ -1210,7 +1122,7 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
   group.add(ground);
 
   // 2. Overhauled Painterly Central Park Meadow & Ornate Travertine Walkways
-  const grassTex = createOverhauledGrassTexture();
+  const grassTex = art.grass;
   grassTex.anisotropy = maxAnisotropy;
   const parkMat = new THREE.MeshToonMaterial({
     map: grassTex,
@@ -1230,7 +1142,7 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
   addInkEdges(parkCurb, 45);
   group.add(parkCurb);
 
-  const sidewalkTex = createOverhauledPlazaTexture();
+  const sidewalkTex = art.paving;
   sidewalkTex.anisotropy = maxAnisotropy;
   const sidewalkMat = applyComicSurfaceShader(
     new THREE.MeshToonMaterial({ map: sidewalkTex, gradientMap: grad }),
@@ -1353,9 +1265,10 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
   group.add(grassInst);
 
   // Central Plaza Pad + Curb + Hero Star-Paw Medallion (spawn sightline landmark)
-  const plazaTex = createRichPlazaTexture(5, 4, maxAnisotropy);
+  const plazaTex = art.paving.clone();
+  plazaTex.repeat.set(4, 4);
   const plazaMat = applyComicSurfaceShader(
-    new THREE.MeshToonMaterial({ map: plazaTex, gradientMap: grad }),
+    new THREE.MeshToonMaterial({ map: plazaTex, color:0xc0d0d9, gradientMap: grad }),
     'plaza'
   );
   const plaza = new THREE.Mesh(new THREE.BoxGeometry(26, 0.28, 22), plazaMat);
@@ -1372,7 +1285,7 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
 
   const medallionMat = applyComicSurfaceShader(
     new THREE.MeshToonMaterial({
-      map: createOverhauledMedallionTexture(),
+      map: launchPad(),
       gradientMap: grad,
     }),
     'plaza'
@@ -1574,13 +1487,6 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
     { leaf: 0x2bbf7d, rim: 0xb8ffe2 }, // Coastal Mint Cypress
     { leaf: 0xf7b93b, rim: 0xfff2b2 }, // Warm Golden Ginkgo
   ];
-  const extraLeafMats = treeFoliagePalettes.map((p) => {
-    const m = new THREE.MeshToonMaterial({ color: p.leaf, gradientMap: grad });
-    applyComicRimShader(m, p.rim, 0.42, { specStrength: 0.08, windSway: 0.075 });
-    return m;
-  });
-  const extraLeafGeo = new THREE.IcosahedronGeometry(1.06, 2);
-
   const treeCoords: Array<[number, number, number, number]> = [
     [-20, -34, 0, 1.08], [20, -34, 1, 1.05], [-20, 4, 1, 1.04], [20, 4, 0, 1.10],
     [-22, -16, 0, 0.98], [22, -16, 1, 1.04], [-12, -38, 1, 0.96], [12, -38, 0, 1.0],
@@ -1588,6 +1494,13 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
     [-31, 4, 0, 0.98], [31, 4, 1, 0.98],
     [-22, 34, 1, 0.92], [22, 34, 0, 0.92],
   ];
+  // A single instanced canopy layer across the park, with warm tips above cool shadows.
+  const crowns = new THREE.InstancedMesh(
+    new THREE.IcosahedronGeometry(1, 1), new THREE.MeshToonMaterial({ gradientMap: grad }), treeCoords.length * 24
+  );
+  const bud = new THREE.Object3D();
+
+  group.add(crowns);
   treeCoords.forEach(([tx, tz, kind, sc], ti) => {
     const t = (kind === 0 ? models.props.treeA : models.props.treeB).clone();
     const baseY = tx > -26 && tx < 26 && tz > -42 && tz < 10 ? 0.24 : 0.0;
@@ -1610,13 +1523,18 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
       }
     });
 
-    for (let p = 0; p < 3; p++) {
-      const ang = (p / 3) * Math.PI * 2 + ti * 0.7;
-      const puff = new THREE.Mesh(extraLeafGeo, extraLeafMats[palIdx]);
-      puff.position.set(Math.cos(ang) * 1.05, 3.45 + (p % 2) * 0.72, Math.sin(ang) * 1.05);
-      puff.scale.set(1.08, 0.84, 1.08);
-      puff.castShadow = true;
-      t.add(puff);
+    for (let p = 0; p < 24; p++) {
+      const ang = p * 2.4 + ti * 0.7;
+      const h = p / 24;
+      const radius = (1.52 - h * h + 0.16 * Math.sin(p * 4)) * sc;
+      bud.position.set(tx + Math.cos(ang) * radius, baseY + (3.05 + h * 2.1) * sc, tz + Math.sin(ang) * radius);
+      const size = (0.63 + 0.17 * Math.sin(ang * 5)) * sc;
+      bud.scale.set(size * 1.24, size * 0.85, size);
+      bud.rotation.y = ang;
+      bud.updateMatrix();
+      const i = ti * 24 + p;
+      crowns.setMatrixAt(i, bud.matrix);
+      crowns.setColorAt(i, new THREE.Color(pal.leaf).lerp(new THREE.Color(pal.rim), h * h * 0.45).multiplyScalar(0.53 + h * 0.68));
     }
     group.add(t);
 
@@ -2070,6 +1988,19 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
     registerProp('planter', new THREE.Vector3(px, 0.22, pz), 0.95, 1.4, 45, 0xd96b43, pg, pShadow);
   });
 
+  const glass = new THREE.MeshPhongMaterial({ color: 0x234873, specular: 0x96eeff, shininess: 16 });
+  const chrome = new THREE.MeshPhongMaterial({ color: 0x9caec5, specular: 0xffffff, shininess: 24 });
+  function finishCar(mesh: THREE.Mesh, tint?: number) {
+    if (mesh.userData.isOutline) return;
+    if (mesh.name === 'Cabin') mesh.material = glass;
+    if (/^Rim_|Bumper$/.test(mesh.name)) mesh.material = chrome;
+    if (mesh.name === 'Chassis' || mesh.name === 'RoofCap') {
+      mesh.material = new THREE.MeshPhongMaterial({
+        color: tint ?? (mesh.material as THREE.MeshToonMaterial).color,
+        specular: 0xffe6c8, shininess: 38,
+      });
+    }
+  }
   // Parked Stylized Comic Cars along quiet curb bays (with Grounded Under-Chassis Contact Shadows!)
   const carPlacements: Array<{ kind: 'sedan' | 'sport' | 'van'; x: number; z: number; ry: number; tint?: number }> = [
     { kind: 'sport', x: -18, z: 46.5, ry: Math.PI / 2 },
@@ -2087,15 +2018,9 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
           ? models.props.carSport
           : models.props.carVan;
     const car = src.clone();
-    if (cp.tint !== undefined) {
-      car.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh && (o.name === 'Chassis' || o.name === 'RoofCap')) {
-          const mat = ((o as THREE.Mesh).material as THREE.MeshToonMaterial).clone();
-          mat.color.setHex(cp.tint!);
-          (o as THREE.Mesh).material = mat;
-        }
-      });
-    }
+    car.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) finishCar(o as THREE.Mesh, cp.tint);
+    });
     car.position.set(cp.x, 0, cp.z);
     car.rotation.y = cp.ry;
     const carShadow = createContactShadowMesh(1.35, 2.55);
@@ -2167,11 +2092,7 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
     car.traverse((o) => {
       if (!(o as THREE.Mesh).isMesh) return;
       const m = o as THREE.Mesh;
-      if (ts.tint !== undefined && (m.name === 'Chassis' || m.name === 'RoofCap')) {
-        const mat = (m.material as THREE.MeshToonMaterial).clone();
-        mat.color.setHex(ts.tint);
-        m.material = mat;
-      }
+      finishCar(m, ts.tint);
       if (m.name.includes('Headlight')) {
         m.material = headlightMat;
         const wp = new THREE.Vector3();
@@ -2223,19 +2144,12 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
   });
 
   // 3. Overhauled High-Craft Stylized PBR-Cel City Architecture (5 unique storefront themes + Art-Deco + gleaming glass)
-  const brickTex = createOverhauledBrickFacade();
-  const glassTex = createOverhauledGlassFacade();
-  const artDecoTex = createOverhauledArtDecoFacade();
-  const classicTex = createOverhauledClassicFacade();
-  const roofTex = createOverhauledRooftopTexture();
-  const facadeBump = createFacadeBumpTexture();
-  const storefrontThemeTexes = [0, 1, 2, 3, 4].map((ti) => {
-    const tex = createOverhauledStorefrontTheme(ti);
-    tex.anisotropy = maxAnisotropy;
-    return tex;
-  });
-  // Keep legacy export referenced cleanly if needed
-  void createOverhauledStorefrontFacade;
+  const [brickTex,glassTex,classicTex,artDecoTex]=art.facades;
+  const roofTex=art.roof;
+  const facadeBump=createFacadeBumpTexture();
+  const storefrontThemeTexes=art.shops;
+  const litShops:THREE.MeshStandardMaterial[]=[];
+  for(const tex of storefrontThemeTexes)tex.anisotropy=maxAnisotropy;
   for (const t of [brickTex, glassTex, artDecoTex, classicTex, roofTex, facadeBump]) {
     t.anisotropy = maxAnisotropy;
   }
@@ -2253,6 +2167,7 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
   lineup.colorSpace = THREE.SRGBColorSpace;
   lineup.anisotropy = maxAnisotropy;
   const billboardMats = [
+    new THREE.MeshBasicMaterial({map:art.poster,toneMapped:false}),
     new THREE.MeshBasicMaterial({map: lineup, toneMapped: false}),
     new THREE.MeshBasicMaterial({ map: createBillboardTexture('PAW MART', '#1868e0', '#ffd83b') }),
     new THREE.MeshBasicMaterial({ map: createBillboardTexture('CATNIP CAFE', '#e52521', '#fff5dc') }),
@@ -2260,12 +2175,10 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
     new THREE.MeshBasicMaterial({ map: createBillboardTexture('HERO GYM', '#227438', '#ffd83b') }),
   ];
   const neonSignMats = [
-    new THREE.MeshBasicMaterial({ map: createNeonSignTexture('PAW MART', '#36d6ff', '#ffd83b') }),
-    new THREE.MeshBasicMaterial({ map: createNeonSignTexture('CATNIP CAFE', '#ff4d6d', '#fff0a8') }),
-    new THREE.MeshBasicMaterial({ map: createNeonSignTexture('MEOW ARCADE', '#b854ff', '#52ebff') }),
-    new THREE.MeshBasicMaterial({ map: createNeonSignTexture('NEKO RAMEN', '#ff9b2e', '#fff6d6') }),
-    new THREE.MeshBasicMaterial({ map: createNeonSignTexture('STAR PAWS', '#52ff8b', '#ffd83b') }),
-    new THREE.MeshBasicMaterial({ map: createNeonSignTexture('HERO GYM', '#ffd83b', '#ff5268') }),
+    new THREE.MeshBasicMaterial({map:createNeonSignTexture('PAW BAKERY','#ff7737','#ffeb93')}),
+    new THREE.MeshBasicMaterial({map:createNeonSignTexture('NOVA ARCADE','#955aff','#69ffff')}),
+    new THREE.MeshBasicMaterial({map:createNeonSignTexture('BLOOM','#36d6af','#fff8ba')}),
+    new THREE.MeshBasicMaterial({map:createNeonSignTexture('STAR DINER','#ff4662','#ffe48b')}),
   ];
   const neonCrownMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x42e8ff).multiplyScalar(1.36) });
   const pastelTints = [0xffd8bc, 0xc8ebff, 0xfff3be, 0xcff7d6, 0xf0dcff, 0xffd0e0];
@@ -2403,6 +2316,9 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
       metalness: 0.12,
     });
 
+    sfMat.emissiveMap=sfTex;
+    sfMat.emissive.setHex(0xffdfbe);
+    litShops.push(sfMat);
     const podium = new THREE.Mesh(new THREE.BoxGeometry(bw, podiumH, bd), [
       sfMat, sfMat, roofMat, sfMat, sfMat, sfMat,
     ]);
@@ -2447,7 +2363,7 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
       group.add(canopy);
 
       if (fIdx === 0 || fIdx === (bx < 0 ? 2 : 3)) {
-        const signMat = neonSignMats[(idx + fIdx) % neonSignMats.length];
+        const signMat = neonSignMats[idx % neonSignMats.length];
         const sign = new THREE.Mesh(neonSignGeo, [
           trimMat, trimMat, trimMat, trimMat, signMat, signMat,
         ]);
@@ -2466,8 +2382,8 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
     // 3B. Upper Tower Body (gleaming stylized PBR glass, Art-Deco limestone/brass, warm brick, sunlit classic)
     const upperW = hasSetback ? bw * 0.84 : bw - 0.15;
     const upperD = hasSetback ? bd * 0.84 : bd - 0.15;
-    const repX = Math.max(1, Math.round(upperW / 6));
-    const repY = Math.max(1, Math.round(upperH / 6));
+    const repX = Math.max(1, Math.round(upperW / 11));
+    const repY = Math.max(1, Math.round(upperH / 8));
     const fb = facadeBump.clone();
     fb.needsUpdate = true;
     fb.repeat.set(repX, repY);
@@ -2994,9 +2910,9 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
   }
 
   // 4. Parkour Collectible Golden Cat Rings across rooftops & alleyways
-  const ringGeo = new THREE.TorusGeometry(0.9, 0.18, 10, 20);
-  const ringMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0xffd22e).multiplyScalar(1.28),
+  const ringGeo = new THREE.TorusGeometry(0.9, 0.084, 10, 48);
+  const ringMat = new THREE.MeshStandardMaterial({
+    color:0xffc237, metalness:.72,roughness:.21,emissive:0xff8500,emissiveIntensity:.66,
   });
   const ringCoreGeo = new THREE.OctahedronGeometry(0.28, 0);
   const ringCoreMat = new THREE.MeshBasicMaterial({
@@ -3018,13 +2934,20 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
     new THREE.Vector3(0, 2.2, 42),
   ];
 
+  const orbit=new THREE.TorusGeometry(.71,.021,6,48);
+  const ticks=new THREE.OctahedronGeometry(.12);
   for (const rpos of ringPositions) {
     const mesh = new THREE.Mesh(ringGeo, ringMat);
     mesh.position.copy(rpos);
     mesh.castShadow = true;
     addInkEdges(mesh, 42);
     const core = new THREE.Mesh(ringCoreGeo, ringCoreMat);
-    mesh.add(core);
+    mesh.add(core,new THREE.Mesh(orbit,ringCoreMat));
+    for(let index=0;index<4;index++){
+      const gem=new THREE.Mesh(ticks,ringCoreMat);
+      gem.position.set(.9*Math.cos(index*Math.PI/2),.9*Math.sin(index*Math.PI/2),0);
+      mesh.add(gem);
+    }
     group.add(mesh);
     rings.push({ pos: rpos.clone(), collected: false, mesh });
   }
@@ -3518,11 +3441,6 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
       }
     }
 
-    for (const c of driftingClouds) {
-      c.obj.position.x = c.basePos.x + Math.sin(elapsed * 0.08 * c.speed + c.phase) * 9.0;
-      c.obj.position.y = c.basePos.y + Math.sin(elapsed * 0.45 + c.phase) * 0.6;
-    }
-
     // Animate Ocean Bay waves, Power Friends HQ Cat-Star Beacon & Elevated Sky-Monorail!
     oceanBay.uTime.value = elapsed;
     hqBeaconGroup.rotation.y = elapsed * 0.85;
@@ -3697,15 +3615,7 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor
     sky.uniforms.moonVisibility.value = sample.moonVisibility;
     sky.uniforms.starOpacity.value = sample.starOpacity;
     sky.uniforms.nightMix.value = sample.nightMix;
-
-    cloudMat.uniforms.uSunDir.value.set(
-      sample.keyLightDir[0],
-      sample.keyLightDir[1],
-      sample.keyLightDir[2]
-    );
-    cloudMat.uniforms.uTopColor.value.setHex(sample.cloudTopHex);
-    cloudMat.uniforms.uShadeColor.value.setHex(sample.cloudShadeHex);
-    cloudMat.uniforms.uRimColor.value.setHex(sample.cloudRimHex);
+    for(const shop of litShops)shop.emissiveIntensity=.09+sample.nightMix*.73;
 
     oceanBay.mat.uniforms.uSunDir.value.set(
       sample.keyLightDir[0],

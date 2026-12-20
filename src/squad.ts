@@ -35,7 +35,9 @@ export const teams = {
     green: dog('green', 'Crimson', 'The Enforcer', 'Mastiff', 'Mastiff Maulers', 0x9d2634, '#cb875b'),
   },
 };
+export let activeTeam: Team = 'cats';
 export function activateTeam(team: Team) {
+  activeTeam = team;
   for (const id of CAT_ORDER) Object.assign(CAT_SPECS[id], teams[team][id]);
 }
 
@@ -251,10 +253,6 @@ export function ranger(team: Team, id: CatId, art: T.Material) {
       [0.091, 0.096, 0.115],
       [0.121, 0, 0],
     ]);
-    for (const direction of [-1, 1]) {
-      part(pad, trim, 0, 0.015, direction * 0.14, 0.081, 0.018, 0.01).rotation.z = s * 0.42;
-      part(pad, trim, 0, 0.055, direction * 0.128, 0.053, 0.012, 0.012).rotation.z = s * 0.42;
-    }
     part(fore, black, 0, -0.12, 0, 0.07, 0.195, 0.077);
     const glove = joint(fore, 'Gauntlet', 0, 0, 0);
     glove.scale.x = bulk;
@@ -324,32 +322,17 @@ export function ranger(team: Team, id: CatId, art: T.Material) {
       }
     }
     part(leg, black, 0, -0.234, 0, 0.101 * bulk, 0.29, 0.11);
-    const thigh = shell(
-      leg,
-      c,
-      [
-        [-0.418, 0.077, 0.081],
-        [-0.265, 0.105, 0.107],
-        [-0.114, 0.12, 0.133],
-        [0.018, 0.093, 0.095],
-      ],
-      art,
-      dog
-        ? ([
-            [254 + s * 43, 667, 25, 817],
-            [651 + s * 48, 658, 24, 792],
-            [1044 + s * 58, 656, 34, 802],
-            [1393 + s * 49, 659, 25, 804],
-            [1791 + s * 63, 647, 40, 812],
-          ][i] as Patch)
-        : ([
-            [228 + s * 42, 620, 26, 773],
-            [607 + s * 53, 610, 34, 766],
-            [1027 + s * 54, 617, 32, 747],
-            [1405 + s * 39, 628, 24, 784],
-            [1803 + s * 65, 619, 39, 764],
-          ][i] as Patch),
-    );
+    const thigh = shell(leg, c, [
+      [-0.418, 0.077, 0.081],
+      [-0.265, 0.105, 0.107],
+      [-0.114, 0.12, 0.133],
+      [0.018, 0.093, 0.095],
+    ]);
+    plateMesh(leg, trim, s * 0.028, -0.174, 0.109, 0.14 * bulk, 0.291, 0.022, -s * 0.18);
+    plateMesh(leg, c, s * 0.027, -0.166, 0.124, 0.118 * bulk, 0.251, 0.019, -s * 0.18);
+    if (i === 0 && !dog)
+      for (let k = 0; k < 3; k++)
+        plateMesh(leg, black, s * 0.038, -0.128 - k * 0.068, 0.14, 0.041, 0.146, 0.011, s * 0.77);
     thigh.scale.x = bulk;
     part(leg, trim, s * 0.086 * bulk, -0.182, 0.061, 0.023, 0.149, 0.038).rotation.z = -s * 0.15;
     part(shin, black, 0, -0.193, 0, 0.079, 0.275, 0.088);
@@ -368,6 +351,7 @@ export function ranger(team: Team, id: CatId, art: T.Material) {
     part(shin, black, 0, -0.488, 0.045, 0.1, 0.034, 0.178);
     part(shin, trim, 0, -0.435, 0.166, 0.078, 0.043, 0.065);
   }
+  trimRanger(body, head, bulk, c, trim, dog, i);
   let tail = joint(body, 'Tail', 0, 0.02, -0.12);
   for (let n = 0; n < 4; n++) {
     if (n) tail = joint(tail, 'TailSeg' + n, 0, 0, -0.175);
@@ -376,22 +360,246 @@ export function ranger(team: Team, id: CatId, art: T.Material) {
   return root;
 }
 
-const faces: Record<Team, Patch[]> = {
-  cats: [
-    [368, 264, 35, 333],
-    [774, 268, 32, 333],
-    [1170, 255, 42, 336],
-    [1546, 270, 36, 335],
-    [1958, 255, 41, 333],
-  ],
-  dogs: [
-    [385, 238, 53, 350],
-    [766, 246, 55, 353],
-    [1161, 253, 46, 352],
-    [1531, 243, 54, 349],
-    [1932, 233, 54, 343],
-  ],
-};
+// Recessed eye sockets sit on the cheek plane. Each lid has its own pivot
+// for the blink and combat squint driven by animateCharacterModel.
+function sculptFace(head: T.Group, dog: boolean, i: number, base: Paint, light: Paint, dark: Paint) {
+  const heavy = i === 4,
+    blaze = dog && (i === 1 || i === 3);
+  const ink = paint(0x160f1b),
+    nose = dog ? ink : paint(heavy ? 0x694038 : 0xc35a58);
+  const iris = dog
+    ? [0x98512a, 0x64cfff, 0xb27233, 0x8b5840, 0xbb783f][i]
+    : [0xfda91c, 0x21b99a, 0xf89820, 0xbd644a, 0xb6df42][i];
+  const muzzle = dog && (i === 2 || heavy) ? dark : light;
+  const snout = dog ? (heavy ? 0.19 : 0.235) : 0.172;
+  const shine = new T.MeshBasicMaterial({ color: 0xfffaff });
+  part(head, base, 0, 0.016, 0, 0.157, 0.14, 0.147);
+  if (blaze || (!dog && i === 3)) part(head, light, 0, 0.046, 0.126, 0.031, 0.084, 0.022);
+  part(head, muzzle, 0, -0.064, snout - 0.046, 0.07, 0.045, 0.048);
+  if (dog) part(head, muzzle, 0, -0.024, snout - 0.059, 0.067, 0.052, 0.072);
+  for (const s of [-1, 1]) {
+    const side = s < 0 ? 'L' : 'R';
+    const cheek = joint(head, 'Cheek' + side, s * 0.061, 0.033, 0.129);
+    cheek.rotation.y = s * 0.41;
+    cheek.rotation.z = s * (heavy ? 0.28 : dog ? 0.02 : 0.17);
+    if (blaze || (dog && i === 0)) part(cheek, light, 0, -0.021, -0.008, 0.058, 0.065, 0.013);
+    if (dog && i === 2) part(cheek, dark, 0, 0, -0.006, 0.051, 0.048, 0.015);
+    const eye = joint(cheek, 'Eye' + side, 0, 0, 0.004);
+    eye.scale.setScalar(dog ? 0.84 : 1);
+    part(eye, ink, 0, 0, 0, 0.041, 0.033, 0.014);
+    part(
+      eye,
+      new T.MeshStandardMaterial({ color: iris, roughness: 0.21, emissive: iris, emissiveIntensity: 0.28 }),
+      0,
+      -0.001,
+      0.006,
+      0.034,
+      0.029,
+      0.014,
+    );
+    part(eye, ink, -s * 0.003, 0.002, 0.015, dog ? 0.022 : 0.015, 0.026, 0.009);
+    part(eye, shine, -0.011, 0.014, 0.023, 0.008, 0.008, 0.004);
+    part(eye, shine, 0.012, -0.009, 0.022, 0.003, 0.003, 0.002);
+    const lid = joint(eye, 'Eyelid_' + side, 0, 0, 0);
+    part(lid, base, 0, 0, 0.018, 0.042, 0.038, 0.014);
+    lid.visible = false;
+    const brow = joint(cheek, 'Brow_' + side, 0, 0.04, 0.002);
+    part(brow, dog && i < 3 ? light : dark, 0.002 * s, 0, -0.003, 0.034, dog ? 0.011 : 0.005, 0.007).rotation.z =
+      -s * 0.18;
+    part(head, muzzle, s * 0.03, -0.042, snout - 0.029, heavy ? 0.054 : 0.042, heavy ? 0.045 : 0.033, 0.038);
+    const smile = part(head, ink, s * 0.018, -0.066, snout - 0.003, 0.021, 0.003, 0.004);
+    smile.rotation.z = -s * 0.22;
+    if (!dog) {
+      for (let k = 0; k < 3; k++) {
+        const a = new T.Vector3(s * 0.052, -0.042 + k * 0.009, 0.169);
+        const b = new T.Vector3(s * 0.132, -0.05 + k * 0.018, 0.171);
+        const end = new T.Vector3(s * (0.205 - k * 0.008), -0.088 + k * 0.035, 0.144);
+        part(
+          head,
+          0xead5b8,
+          0,
+          0,
+          0,
+          1,
+          1,
+          1,
+          new T.TubeGeometry(new T.QuadraticBezierCurve3(a, b, end), 8, 0.00125, 4),
+        );
+      }
+      if (i !== 1 && i !== 3) {
+        for (let k = 0; k < 2; k++)
+          part(head, dark, s * (0.018 + 0.035 * k), 0.104, 0.109 - 0.009 * k, 0.009, 0.038, 0.005).rotation.set(
+            -0.63,
+            0,
+            -s * (0.13 + 0.31 * k),
+          );
+        for (let k = 0; k < 2; k++)
+          part(head, dark, s * 0.119, -0.012 - k * 0.023, 0.09, 0.035, 0.006, 0.006).rotation.set(
+            0,
+            s * 0.84,
+            s * 0.18,
+          );
+      }
+    }
+  }
+  part(head, nose, 0, -0.022, snout + 0.012, dog ? 0.034 : 0.022, dog ? 0.022 : 0.014, dog ? 0.017 : 0.011);
+  part(head, ink, 0, -0.045, snout + 0.008, 0.002, 0.014, 0.002);
+  if (dog) for (const s of [-1, 1]) part(head, 0x06050b, s * 0.016, -0.022, snout + 0.027, 0.006, 0.004, 0.003);
+}
+
+// Narrow the stripes along the flanks and vary their spacing from spine to belly.
+function tabby(coat: T.MeshStandardMaterial, stripe: T.Color) {
+  const m = coat.clone();
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.stripe = { value: stripe };
+
+    shader.vertexShader =
+      'varying vec3 coatPos;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\ncoatPos=position;');
+    shader.fragmentShader =
+      'varying vec3 coatPos; uniform vec3 stripe;\n' +
+      shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `
+      #include <color_fragment>
+      float h=coatPos.y;
+      float u=coatPos.z*4.6 + .38*sin(h*3.+coatPos.z*4.)+.07*sin(h*10.)+.011*sin(h*95.);
+      float taper=.13+.07*sin(u*2.5)+.1*h;
+      float mark=1.-smoothstep(taper,taper+.036,abs(fract(u)-.5));
+      diffuseColor.rgb=mix(diffuseColor.rgb,stripe,mark*smoothstep(-.63,-.04,h)*.88);
+    `,
+      );
+  };
+  return m;
+}
+// Faceted, chamfered armor with a raised center ridge. Coordinates are local to
+// the animated bone so trim follows the strike, including in body-control mode.
+function plateMesh(
+  parent: T.Object3D,
+  material: Paint,
+  x: number,
+  y: number,
+  z: number,
+  w: number,
+  h: number,
+  depth: number,
+  angle = 0,
+) {
+  const points = [
+    [-0.52, 0.24],
+    [0, 0.53],
+    [0.52, 0.24],
+    [0.39, -0.13],
+    [0, -0.57],
+    [-0.39, -0.13],
+  ];
+  const vertices: number[] = [];
+  for (let i = 0; i < points.length; i++) {
+    const [ax, ay] = points[i],
+      [bx, by] = points[(i + 1) % points.length];
+    vertices.push(0, 0.07, 1, bx, by, 0, ax, ay, 0, ax, ay, 0, bx, by, 0, 0, 0, -0.37);
+  }
+  const geo = new T.BufferGeometry();
+  geo.setAttribute('position', new T.Float32BufferAttribute(vertices, 3));
+  geo.computeVertexNormals();
+  const mesh = part(parent, material, x, y, z, w, h, depth, geo);
+  mesh.rotation.z = angle;
+  return mesh;
+}
+function energy(color: number) {
+  return new T.MeshStandardMaterial({
+    color,
+    emissive: color,
+    emissiveIntensity: 1.3,
+    metalness: 0.25,
+    roughness: 0.17,
+  });
+}
+function trimRanger(body: T.Group, head: T.Group, bulk: number, c: number, trim: number, dog: boolean, i: number) {
+  const core = energy(
+    (dog
+      ? [0x52eaff, 0xc5fcff, 0xffbd50, 0xd5faff, 0xff3d18]
+      : [0xffdc35, 0x29ddff, 0xff521b, 0xff83dc, 0x68ef50])[i],
+  );
+  // Rear power unit, with a recessed core and articulated cooling fins.
+  const back = joint(body, 'Power pack', 0, 0.414, -0.166);
+  back.rotation.y = Math.PI;
+  back.scale.x = bulk;
+  plateMesh(back, black, 0, 0, 0, 0.286, 0.279, 0.052);
+  plateMesh(back, trim, 0, 0, 0.035, 0.185, 0.199, 0.035);
+  plateMesh(back, black, 0, 0, 0.058, 0.133, 0.148, 0.026);
+  plateMesh(back, core, 0, 0.002, 0.081, 0.078, 0.097, 0.015);
+  for (const s of [-1, 1]) {
+    const side = s < 0 ? 'L' : 'R',
+      arm = body.getObjectByName('Arm' + side)!;
+    const gauntlet = arm.getObjectByName('Gauntlet')!;
+    const shin = body.parent!.getObjectByName('Shin' + side)!;
+    const pad = arm.getObjectByName('Pauldron')!;
+    for (let k = 0; k < 3; k++) {
+      plateMesh(
+        back,
+        k === 0 ? trim : c,
+        s * (0.154 - k * 0.014),
+        0.019 - k * 0.054,
+        -0.006,
+        0.222 - 0.023 * k,
+        0.091,
+        0.044,
+        s * 0.58,
+      );
+    }
+    const cheek = joint(head, 'Temple' + side, s * 0.112, 0.098, 0.029);
+    cheek.rotation.y = s * 1.28;
+    plateMesh(cheek, black, 0, 0, 0, 0.161, 0.177, 0.031);
+    plateMesh(cheek, trim, 0, 0.005, 0.018, 0.129, 0.135, 0.021);
+    plateMesh(cheek, c, 0, 0.007, 0.034, 0.098, 0.106, 0.017);
+    plateMesh(cheek, core, 0, 0.01, 0.045, 0.046, 0.05, 0.011);
+    for (const direction of [-1, 1]) {
+      const badge = joint(pad, 'Insignia', 0, 0.018, direction * 0.14);
+      if (direction < 0) badge.rotation.y = Math.PI;
+      plateMesh(badge, trim, 0, 0, 0, 0.144, 0.138, 0.021);
+      plateMesh(badge, c, 0, 0.002, 0.017, 0.114, 0.107, 0.016);
+      plateMesh(badge, core, 0, 0.003, 0.03, 0.051, 0.052, 0.009);
+    }
+    const fin = joint(gauntlet, 'Vambrace', s * 0.068, -0.126, 0);
+    fin.rotation.y = s * 1.57;
+    plateMesh(fin, trim, 0, 0, 0, 0.157, 0.266, 0.049);
+    plateMesh(fin, c, 0, 0, 0.026, 0.129, 0.225, 0.037);
+    plateMesh(fin, core, 0, 0.016, 0.059, 0.022, 0.133, 0.009);
+    if (i === 3 || i === 4)
+      for (let k = 0; k < 2; k++) plateMesh(fin, trim, k * 0.05, 0.092, 0.021, 0.05, 0.17, 0.014, -0.44);
+    const calf = joint(shin, 'Calf guard', 0, -0.183, -0.096);
+    calf.rotation.y = Math.PI;
+    plateMesh(calf, black, 0, 0, 0, 0.18, 0.327, 0.037);
+    plateMesh(calf, trim, 0, 0.02, 0.017, 0.147, 0.261, 0.029);
+    plateMesh(calf, c, 0, 0.029, 0.033, 0.117, 0.208, 0.024);
+    plateMesh(calf, core, 0, 0.04, 0.056, 0.028, 0.091, 0.008);
+    plateMesh(shin, trim, 0, -0.018, 0.138, 0.151, 0.205, 0.031);
+    plateMesh(shin, c, 0, -0.009, 0.157, 0.115, 0.159, 0.024);
+    plateMesh(body, trim, s * 0.128 * bulk, 0.019, 0.099, 0.164 * bulk, 0.15, 0.026, -s * 0.56);
+    if (!dog && i === 3) {
+      for (let k = 0; k < 3; k++)
+        plateMesh(
+          pad,
+          k === 1 ? trim : c,
+          s * (0.135 + k * 0.022),
+          -0.014 - k * 0.038,
+          0,
+          0.16,
+          0.26,
+          0.067,
+          s * 0.78,
+        );
+    }
+    if (!dog && i === 0)
+      for (let k = 0; k < 3; k++)
+        plateMesh(shin, black, s * 0.062, -0.128 - 0.064 * k, 0.086, 0.044, 0.099, 0.013, -s * 0.85);
+  }
+  plateMesh(body, trim, 0, 0.077, 0.175, 0.087, 0.081, 0.012);
+  plateMesh(body, core, 0, 0.077, 0.184, 0.054, 0.052, 0.01);
+  plateMesh(head, trim, 0, 0.2, 0.122, 0.054, 0.077, 0.013);
+  plateMesh(head, core, 0, 0.199, 0.134, 0.026, 0.043, 0.006);
+}
 export function companion(team: Team, id: CatId, art: T.Material, mech: boolean) {
   const dog = team === 'dogs',
     i = order.indexOf(id),
@@ -417,7 +625,25 @@ export function companion(team: Team, id: CatId, art: T.Material, mech: boolean)
   rig.scale.setScalar(mech ? 4.1 : dog ? 1.19 : 1);
   const body = joint(rig, 'Body', 0, 0.394, 0),
     head = joint(body, 'Head', 0, 0.203, 0.321);
-  part(body, base, 0, 0, 0, 0.164 * bulk, 0.168 * bulk, 0.366);
+  const striped = !mech && !dog && i !== 1 && i !== 3;
+  const coatPaint = striped ? tabby(base as T.MeshStandardMaterial, (dark as T.MeshStandardMaterial).color) : base;
+  part(body, coatPaint, 0, 0, 0, 0.164 * bulk, 0.168 * bulk, 0.366);
+  if (!mech) {
+    part(body, light, 0, -0.045, 0.265, 0.139 * bulk, 0.173, 0.113);
+    for (const side of [-1, 1]) {
+      for (let k = 0; k < 3; k++)
+        spike(
+          body,
+          k === 2 ? light : base,
+          side * (0.089 + 0.019 * k) * bulk,
+          0.056 - k * 0.032,
+          0.281,
+          0.047,
+          0.13,
+          side * 2.41,
+        );
+    }
+  }
   if (dog && !mech) {
     part(body, light, 0, -0.076, 0, 0.14 * bulk, 0.115 * bulk, 0.297);
     part(body, i === 2 ? dark : base, 0, 0.08, -0.056, 0.155 * bulk, 0.116 * bulk, 0.29);
@@ -428,20 +654,21 @@ export function companion(team: Team, id: CatId, art: T.Material, mech: boolean)
   part(joint(body, 'CollarTag', 0, 0.07, 0.401), gold, 0, 0, 0, 0.04, 0.048, 0.013);
   part(body, spec.colorNum, 0, 0.07, 0.415, 0.031, 0.035, 0.009);
   head.scale.setScalar(i === 4 ? 1.15 : 1);
-  shell(
-    head,
-    base,
-    [
-      [-0.111, 0.04, 0.062],
-      [-0.068, 0.122, 0.134, 0, 0.013],
-      [0.008, 0.157, 0.151, 0, 0.024],
-      [0.083, 0.145, 0.135],
-      [0.137, 0.093, 0.094],
-      [0.145, 0, 0],
-    ],
-    art,
-    mech
-      ? dog
+  if (!mech) sculptFace(head, dog, i, base, light, dark);
+  else
+    shell(
+      head,
+      base,
+      [
+        [-0.111, 0.04, 0.062],
+        [-0.068, 0.122, 0.134, 0, 0.013],
+        [0.008, 0.157, 0.151, 0, 0.024],
+        [0.083, 0.145, 0.135],
+        [0.137, 0.093, 0.094],
+        [0.145, 0, 0],
+      ],
+      art,
+      dog
         ? ([
             [373, 212, 41, 304],
             [779, 215, 43, 303],
@@ -449,10 +676,9 @@ export function companion(team: Team, id: CatId, art: T.Material, mech: boolean)
             [1550, 219, 43, 306],
             [1962, 220, 42, 306],
           ][i] as Patch)
-        : helmets.cats[i]
-      : faces[team][i],
-  );
-  if (dog || mech) {
+        : helmets.cats[i],
+    );
+  if (mech) {
     part(
       head,
       i >= 2 && i !== 3 ? dark : light,
@@ -473,23 +699,8 @@ export function companion(team: Team, id: CatId, art: T.Material, mech: boolean)
       spike(ear, base, 0, 0.049, 0, 0.069, 0.166, -s * 0.31);
       spike(ear, mech ? light : coat(0xb36a68), 0, 0.05, 0.028, 0.041, 0.113, -s * 0.31);
     }
-    if (!dog && i !== 1)
-      for (let k = 0; k < 6; k++) {
-        const z = (k - 2.5) * 0.083,
-          r = Math.sqrt(1 - (z / 0.366) ** 2);
-        part(
-          body,
-          dark,
-          s * 0.12 * r * bulk,
-          0.071 * bulk,
-          z,
-          0.037 * r * bulk,
-          0.115 * r * bulk,
-          0.014,
-        ).rotation.z = s * 0.59;
-      }
     if (mech) {
-      part(head, black, 0, 0.037, 0.14, 0.155, 0.058, 0.04);
+      if (s === 1) part(head, black, 0, 0.037, 0.14, 0.155, 0.058, 0.04);
       part(
         head,
         new T.MeshBasicMaterial({ color: 0x69edff }),
@@ -504,7 +715,19 @@ export function companion(team: Team, id: CatId, art: T.Material, mech: boolean)
       part(gun, dark, 0, 0, 0, 0.073, 0.074, 0.208);
       part(gun, light, 0, 0, 0.128, 0.067, 0.067, 0.066);
       part(gun, black, 0, 0, 0.179, 0.047, 0.047, 0.027);
-      for (let k = 0; k < 4; k++) part(body, base, 0, 0.119, -0.229 + k * 0.094, 0.179 * bulk, 0.098, 0.071);
+      if (s === 1)
+        for (let k = 0; k < 4; k++) part(body, base, 0, 0.119, -0.229 + k * 0.094, 0.179 * bulk, 0.098, 0.071);
+      const rail = joint(body, 'Flank armor', s * 0.153 * bulk, 0.032, 0);
+      rail.rotation.y = (s * Math.PI) / 2;
+      for (let k = 0; k < 3; k++) {
+        plateMesh(rail, light, -0.16 + k * 0.152, 0, 0, 0.169, 0.236, 0.042);
+        plateMesh(rail, base, -0.16 + k * 0.152, 0.011, 0.02, 0.147, 0.203, 0.035);
+      }
+      const lens = energy(i === 4 ? 0xff3e24 : 0x6feaff);
+      part(gun, lens, 0, 0, 0.2, 0.027, 0.027, 0.01);
+      for (let k = 0; k < 3; k++) part(gun, light, 0, 0, -0.069 + k * 0.06, 0.079, 0.079, 0.011);
+      plateMesh(head, light, 0, 0.094, 0.116, 0.099, 0.101, 0.02);
+      if (!dog && i === 0) spike(head, steel, s * 0.056, -0.103, 0.201, 0.018, 0.134, Math.PI);
       if (i === 3) {
         const wing = joint(body, s < 0 ? 'WingL' : 'WingR', s * 0.133, 0.112, 0);
         for (let k = 0; k < 3; k++)
@@ -515,7 +738,7 @@ export function companion(team: Team, id: CatId, art: T.Material, mech: boolean)
       const name = 'Leg' + (f > 0 ? 'F' : 'B') + (s < 0 ? 'L' : 'R');
       const leg = joint(rig, name, s * 0.117 * bulk, 0.361, f * 0.212);
       const lower = joint(leg, name + '_Lower', 0, -0.171, 0);
-      part(leg, base, 0, -0.035, 0, 0.077 * bulk, 0.153, 0.091);
+      part(leg, coatPaint, 0, -0.035, 0, 0.077 * bulk, 0.153, 0.091);
       part(lower, mech ? dark : base, 0, -0.065, -0.01, 0.049 * bulk, 0.129, 0.054);
       part(lower, light, 0, -0.15, 0.018, 0.057 * bulk, 0.045, 0.083);
       for (let k = -1; k <= 1; k++)
@@ -533,9 +756,9 @@ export function companion(team: Team, id: CatId, art: T.Material, mech: boolean)
   for (let k = 0; k < 4; k++) {
     if (k) tail = joint(tail, 'TailSeg' + k, 0, 0, -0.131);
     tail.rotation.x = dog && i === 0 ? 1.24 : dog ? -0.13 : k === 0 ? 0.52 : 0.39;
-    const r = dog && i !== 4 ? 0.066 : 0.037;
+    const r = ((dog && i !== 4) || (!dog && i === 2) ? 0.063 : 0.034) * [0.75, 1, 1.08, 0.84][k];
     part(tail, k === 3 ? light : base, 0, 0, -0.067, r, r, 0.104);
-    if (!dog) part(tail, dark, 0, 0, -0.073, r * 1.04, r * 1.04, 0.022);
+    if (!dog && (striped || mech)) part(tail, dark, 0, 0, -0.073, r * 1.04, r * 1.04, 0.022);
   }
   return root;
 }
@@ -632,6 +855,16 @@ export function titan(team: Team, art: T.Material) {
     );
     part(shin, l, 0, -2.41, 0.51, 1.14, 0.55, 1.58);
     for (let k = -1; k <= 1; k++) spike(shin, steel, k * 0.59, -2.5, 1.94, 0.216, 0.86).rotation.x = 1.91;
+    const guard = joint(fore, 'Siege guard', 0, -1.32, 0.91);
+    plateMesh(guard, black, 0, 0, 0, 1.71, 2.2, 0.34);
+    plateMesh(guard, gold, 0, 0.12, 0.19, 1.42, 1.84, 0.31);
+    plateMesh(guard, a, 0, 0.15, 0.39, 1.12, 1.59, 0.25);
+    const engine = joint(body, 'Jet', s * 1.12, 2.56, -1.76);
+    engine.rotation.y = Math.PI;
+    plateMesh(engine, black, 0, 0, 0, 1.3, 2.71, 0.55);
+    for (let k = 0; k < 4; k++) plateMesh(engine, steel, 0, 0.7 - k * 0.42, 0.38, 0.94, 0.32, 0.23);
+    plateMesh(leg, gold, 0, -0.9, 0.89, 1.41, 1.73, 0.36);
+    plateMesh(leg, l, 0, -0.84, 1.13, 1.11, 1.47, 0.28);
     const wing = joint(body, 'Wing' + side, s * 1.48, 3.65, -1.56);
     part(wing, black, 0, 0, 0, 0.67, 0.86, 0.66);
     for (let k = 0; k < 3; k++) spike(wing, a, s * (0.9 + k * 0.39), -0.91, -0.31 * k, 0.44, 3.74, -s * 2.38);
@@ -639,10 +872,9 @@ export function titan(team: Team, art: T.Material) {
   return root;
 }
 export async function buildSquad(team: Team) {
-  const [armor, face, metal, giant] = await Promise.all([
+  const [armor, metal, giant] = await Promise.all([
     sheet(team === 'cats' ? 'cat-armor' : 'dog-armor'),
-    sheet(team),
-    sheet(team === 'cats' ? 'cat-armor' : 'dog-mech'),
+    team === 'cats' ? null : sheet('dog-mech'),
     sheet(team === 'cats' ? 'cat-titan' : 'dog-titan'),
   ]);
   const all = (make: (id: CatId) => T.Group) =>
@@ -650,8 +882,8 @@ export async function buildSquad(team: Team) {
   return {
     armorMap: armor.map!,
     heroes: all((id) => ranger(team, id, armor)),
-    kitties: all((id) => companion(team, id, face, false)),
-    mechs: all((id) => companion(team, id, metal, true)),
+    kitties: all((id) => companion(team, id, armor, false)),
+    mechs: all((id) => companion(team, id, metal ?? armor, true)),
     giant: titan(team, giant),
   };
 }

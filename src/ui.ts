@@ -1,3 +1,6 @@
+import './art.css';
+import {setPortrait} from './portraits';
+import {order} from './squad';
 import { CAT_ORDER, CAT_SPECS, CatId, FormMode, GiantSequenceState, PlayMode } from './types';
 import { isDesktopApp } from './platform';
 import { TouchModeSetting } from './touchControls';
@@ -496,7 +499,7 @@ export class GameUI {
     this.hudEl.style.cssText =
       'display:none;position:fixed;inset:0;padding:max(14px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));flex-direction:column;justify-content:space-between;pointer-events:none;z-index:12;';
     this.hudEl.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
+      <div class="mission-top" style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
         <!-- Top-Left P1 Command Status Card -->
         <div id="hud-p1-card" class="pf-panel hud-hero-card">
           <div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px;">
@@ -521,7 +524,7 @@ export class GameUI {
         </div>
 
         <!-- Top-Center Objective / Boss Meter -->
-        <div style="display:flex;flex-direction:column;align-items:center;gap:8px;flex:1;max-width:468px;">
+        <div class="mission-center" style="display:flex;flex-direction:column;align-items:center;gap:8px;flex:1;max-width:468px;">
           <div id="hud-objective" class="pf-panel" style="padding:7px 15px;font-family:'ChakraPetch',sans-serif;font-size:11.5px;letter-spacing:0.03em;color:#eef5ff;text-align:center;">
             Press [G] to Unite Mega Zord &amp; defeat Giant Math &amp; Word Monsters
           </div>
@@ -538,7 +541,7 @@ export class GameUI {
         </div>
 
         <!-- Top-Right Utility Controls & P2 Card -->
-        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px;">
+        <div class="mission-tools" style="display:flex;flex-direction:column;align-items:flex-end;gap:8px;">
           <div style="display:flex;gap:7px;flex-wrap:wrap;justify-content:flex-end;">
             <button id="btn-coop" class="pf-btn pf-btn-emerald" style="padding:7px 12px;font-size:12px;">Co-op</button>
             <button id="btn-settings-hud" class="pf-btn pf-btn-glass" aria-label="Settings" title="Settings" style="padding:7px 11px;font-size:12px;">
@@ -806,7 +809,7 @@ export class GameUI {
     // GAME OVER / VICTORY MODAL
     // =====================================================================
     this.gameoverEl = document.createElement('div');
-    this.gameoverEl.className = 'pf-modal-backdrop';
+    this.gameoverEl.className = 'pf-modal-backdrop mission-end';
     this.gameoverEl.style.zIndex = '30';
     this.gameoverEl.innerHTML = `
       <div class="pf-modal-card" style="padding:28px 30px;text-align:center;max-width:450px;">
@@ -852,6 +855,7 @@ export class GameUI {
       this.clashEl.classList.add('shake');
     }
 
+    this.clashEl.querySelector<HTMLElement>('.clash-card')!.dataset.kind=clash.kind==='math'?'math_boss':'word_boss';
     const titleEl = this.clashEl.querySelector('#clash-title') as HTMLElement;
     titleEl.textContent =
       clash.kind === 'math'
@@ -1206,13 +1210,14 @@ export class GameUI {
       } else if (s.p1.form === 'mech') {
         objEl.textContent = `${spec1.mechName} · Press [G] to Unite Mega Zord vs Giant Monsters`;
       } else {
-        objEl.textContent = 'Press [G] to Unite Mega Zord & defeat Giant Math & Word Monsters';
+        objEl.textContent = 'Unite the Titan [G] to fight giant monsters';
       }
     }
 
     const bossWrap = this.hudEl.querySelector('#hud-boss-wrap') as HTMLElement;
     if (s.bossMaxHp > 0 && s.bossHp > 0 && !s.clash) {
       bossWrap.style.display = 'block';
+      bossWrap.dataset.kind=s.bossKind??'boss';
       const isFinisherReady =
         (s.bossKind === 'math_boss' || s.bossKind === 'word_boss') && s.bossHp <= 10;
       const bn = this.hudEl.querySelector('#hud-boss-name') as HTMLElement;
@@ -1319,7 +1324,7 @@ export class GameUI {
       const formTag = form === 'mech' ? ' · Z' : form === 'hero' ? ' · H' : '';
       const spec = CAT_SPECS[catId];
       const dot = btn.querySelector<HTMLElement>('.pf-squad-dot')!;
-      dot.style.background = dot.style.color = spec.colorHex;
+      setPortrait(dot, spec.name.endsWith('Dog')?'dogs':'cats', order.indexOf(catId));
       const short = spec.name.split(' ')[0].toUpperCase();
       btn.classList.toggle('is-active', occ === 'p1');
       if (occ === 'p1') {

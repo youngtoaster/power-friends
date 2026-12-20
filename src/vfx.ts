@@ -1,3 +1,5 @@
+import { activeTeam } from './squad';
+import { CAT_ORDER, CAT_SPECS } from './types';
 import * as THREE from 'three';
 import {
   buildSupernovaParticleSpec,
@@ -99,44 +101,48 @@ function createHelixGeometry(): THREE.BufferGeometry {
 
 function createCalloutTexture(word: string, fillHex: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
-
-  // Jagged comic starburst badge behind word
-  ctx.save();
-  ctx.translate(128, 64);
-  ctx.beginPath();
-  const spikes = 12;
-  for (let i = 0; i < spikes * 2; i++) {
-    const a = (i / (spikes * 2)) * Math.PI * 2;
-    const rx = i % 2 === 0 ? 116 : 74;
-    const ry = i % 2 === 0 ? 54 : 34;
-    const x = Math.cos(a) * rx;
-    const y = Math.sin(a) * ry;
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
+  canvas.width=512;canvas.height=256;
+  const ctx=canvas.getContext('2d')!;
+  ctx.translate(256,128);
+  ctx.rotate(-.105);
+  ctx.transform(1,0,-.12,1,0,0);
+  const burst=new Path2D();
+  for(let i=0;i<36;i++){
+    const a=i*Math.PI/18;
+    const radius=i%2===0?1-.115*Math.sin(i*7)**2:.69;
+    burst.lineTo(Math.cos(a)*239*radius,Math.sin(a)*107*radius);
   }
-  ctx.closePath();
-  ctx.fillStyle = '#fff5b8';
-  ctx.fill();
-  ctx.lineWidth = 7;
-  ctx.strokeStyle = '#101422';
-  ctx.stroke();
+  burst.closePath();
+  ctx.lineJoin='round';
+  ctx.strokeStyle='#080f27';ctx.lineWidth=18;ctx.stroke(burst);
+  ctx.fillStyle=fillHex;ctx.fill(burst);
+  ctx.save();ctx.clip(burst);
+  ctx.fillStyle='#170e4144';
+  for(let y=-110;y<110;y+=12)for(let x=-240;x<240;x+=12){
+    ctx.beginPath();ctx.arc(x+y%24/2,y,1+Math.abs(y)*.04,0,Math.PI*2);ctx.fill();
+  }
   ctx.restore();
-
-  ctx.font = 'bold 58px Bangers, Impact, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.lineWidth = 10;
-  ctx.strokeStyle = '#101422';
-  ctx.strokeText(word, 128, 66);
-  ctx.fillStyle = fillHex;
-  ctx.fillText(word, 128, 66);
+  ctx.font='124px Bangers,Impact,sans-serif';
+  ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineWidth=21;
+  ctx.strokeText(word,0,9,375);ctx.strokeText(word,0,0,375);
+  const letters=ctx.createLinearGradient(0,-46,0,58);
+  letters.addColorStop(0,'#fff');letters.addColorStop(.52,'#fff4cf');letters.addColorStop(1,'#ffb337');
+  ctx.fillStyle=letters;ctx.fillText(word,0,0,375);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
+}
+
+function createCrescent(){
+  const n=48;
+  const geo=new THREE.RingGeometry(1,2.35,n,1,-Math.PI*.48,Math.PI*.96);
+  const pos=geo.getAttribute('position');
+  for(let i=0;i<=n;i++){
+    const r=2.35-1.17*Math.sin(Math.PI*i/n)**1.5;
+    pos.setXY(i,pos.getX(i)*r,pos.getY(i)*r);
+  }
+  return geo;
 }
 
 export class VfxManager {
@@ -152,9 +158,9 @@ export class VfxManager {
 
   private shardGeo = new THREE.OctahedronGeometry(0.24, 0);
   private diamondGeo = new THREE.OctahedronGeometry(0.20, 0);
-  private sparkGeo = new THREE.BoxGeometry(0.10, 0.10, 0.85);
-  private streakGeo = new THREE.BoxGeometry(0.12, 0.12, 2.1);
-  private trailGeo = new THREE.BoxGeometry(0.18, 0.08, 1.35);
+  private sparkGeo = new THREE.OctahedronGeometry(1).scale(.061,.061,.51);
+  private streakGeo = new THREE.OctahedronGeometry(1).scale(.074,.074,1.13);
+  private trailGeo = new THREE.OctahedronGeometry(1).scale(.1,.054,.77);
   private puffGeo = new THREE.DodecahedronGeometry(0.32, 1);
   private domeGeo = new THREE.SphereGeometry(1.0, 24, 18);
   private ringGeo = new THREE.RingGeometry(0.66, 1.0, 32);
@@ -162,7 +168,7 @@ export class VfxManager {
   private torusGeo = new THREE.TorusGeometry(0.95, 0.085, 10, 32);
   private pillarGeo = new THREE.CylinderGeometry(0.55, 0.95, 7.2, 16, 1, true);
   private helixGeo = createHelixGeometry();
-  private slashGeo = new THREE.RingGeometry(1.05, 2.35, 22, 1, -Math.PI * 0.48, Math.PI * 0.96);
+  private slashGeo = createCrescent();
   private starGeo = createStarburstGeometry();
 
   constructor(scene: THREE.Scene) {
@@ -490,7 +496,7 @@ export class VfxManager {
   }
 
   public spawnCombineBurst(origin: THREE.Vector3): void {
-    const teamColors = [0xe52521, 0x1868e0, 0xf6b818, 0xf0649e, 0x227438];
+    const teamColors=CAT_ORDER.map(id=>CAT_SPECS[id].colorNum);
     // Wide outer shockwave rings framing the Giant Robot without washing out its armor
     teamColors.forEach((col, i) => {
       const rMat = new THREE.MeshBasicMaterial({
@@ -549,6 +555,13 @@ export class VfxManager {
 
   public spawnHeroAttackVfx(origin: THREE.Vector3, yaw: number, catId: string, color: number): void {
     const fwd = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+    if (activeTeam === 'dogs' && catId !== 'pink') {
+      const edge=catId==='blue'?0x98faff:catId==='green'?0xff9657:0xffdf9a;
+      this.spawnSlashArc(origin,yaw,color,1.36);
+      this.spawnSlashArc(origin.clone().add(new THREE.Vector3(0,.19,0)),yaw+.32,edge,1.16);
+      if(catId==='green')this.spawnImpactBurst(origin.clone().addScaledVector(fwd,1.2),edge,12,1.1);
+      return;
+    }
     if (catId === 'red') {
       // Blazing Lion Sword double diagonal crimson-gold cleave!
       this.spawnSlashArc(origin, yaw, 0xff4422, 1.32);
@@ -565,7 +578,7 @@ export class VfxManager {
       // Aero Energy Bow crisp rose-plasma release flare!
       const muzzle = origin.clone().add(new THREE.Vector3(0, 1.15, 0)).addScaledVector(fwd, 0.95);
       const rMat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(0xff72c8).multiplyScalar(1.52),
+        color: new THREE.Color(color).multiplyScalar(1.52),
         transparent: true,
         opacity: 0.92,
         depthWrite: false,
@@ -1026,7 +1039,7 @@ export class VfxManager {
    * Dramatic 5-color energy break-apart shockwave when the Giant Robot splits back into 5 Animal Mechs!
    */
   public spawnBreakApartBurst(origin: THREE.Vector3): void {
-    const teamColors = [0xe52521, 0x1868e0, 0xf6b818, 0xf0649e, 0x227438];
+    const teamColors=CAT_ORDER.map(id=>CAT_SPECS[id].colorNum);
     teamColors.forEach((col, i) => {
       const rMat = new THREE.MeshBasicMaterial({
         color: new THREE.Color(col).multiplyScalar(1.45),

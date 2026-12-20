@@ -128,6 +128,14 @@ export function createOverhauledCitizen(
   chest.castShadow = true;
   addSoftNavyOutline(chest, 1.055);
   torso.add(chest);
+  // A stitched double stripe runs around the jacket on the front and back.
+  for(const y of [.192,.228]){
+    const stripe=new THREE.Mesh(new THREE.TorusGeometry(.211,.012,5,20),accentMat);
+    stripe.rotation.x=Math.PI/2;
+    stripe.position.y=y;torso.add(stripe);
+  }
+  const pin=new THREE.Mesh(new THREE.OctahedronGeometry(.04),accentMat);
+  pin.position.set(.095,.385,.192);torso.add(pin);
 
   // Shirt collar / trim accent
   const collar = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.038, 8, 14), accentMat);
@@ -365,7 +373,9 @@ export function createOverhauledCitizen(
       new THREE.OctahedronGeometry(0.20, 0),
       new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffcf24).multiplyScalar(1.36) })
     );
-    beacon.add(ring, gem);
+    const pointer=new THREE.Mesh(new THREE.ConeGeometry(.104,.15,4),gem.material);
+    pointer.position.y=-.508;pointer.rotation.z=Math.PI;
+    beacon.add(ring, gem, pointer);
     root.add(beacon);
   }
 
@@ -487,6 +497,18 @@ export function enhanceEnemyModel(root: THREE.Group, kind: 'grunt' | 'boss'): vo
   const coreOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.11 * scale, 0), coreGlowMat);
   coreOrb.position.copy(coreHousing.position);
   torso.add(coreHousing, coreOrb);
+  // Armored reactor cradle with opposing blades, taller on the boss.
+  for(const side of [-1,1]){
+    const vane=new THREE.Mesh(new THREE.ConeGeometry(.115*scale,(isBoss?.66:.45)*scale,4),coreRingMat);
+    vane.position.copy(coreHousing.position);
+    vane.position.x=side*.229*scale;vane.rotation.z=-side*.59;
+    torso.add(vane);
+    for(let i=0;i<3;i++){
+      const slit=new THREE.Mesh(new THREE.BoxGeometry(.122*scale,.023*scale,.036*scale),coreGlowMat);
+      slit.position.copy(vane.position);slit.position.z+=.092*scale;
+      slit.position.y+=(i-1)*.051*scale;slit.rotation.z=side*.37;torso.add(slit);
+    }
+  }
 
   // Twin Cyber Thruster Pods on Back
   const packY = (isBoss ? 1.22 : 0.46) * (torso === root ? scale : 1);

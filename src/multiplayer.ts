@@ -3,6 +3,7 @@ import { CatId, FormMode } from './types';
 export interface NetStatePayload {
   type: 'state';
   senderId: string;
+  team?: 'cats' | 'dogs';
   catId: CatId;
   form: FormMode;
   x: number;
@@ -43,6 +44,9 @@ export class MultiplayerLink {
       this.bc.onmessage = (ev) => {
         const data = ev.data as NetStatePayload;
         if (data && data.type === 'state' && data.senderId !== this.localId) {
+          if (this.dc?.readyState === 'open') return;
+          // Tabs have no offer/answer roles. Select a stable host for roster and slot conflicts.
+          this.isGuest = this.localId > data.senderId;
           if (!this.connected) {
             this.connected = true;
             this.statusText = `Same-Device Link (${data.senderId})`;

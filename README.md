@@ -1,8 +1,26 @@
 # POWER FRIENDS
 
-**POWER FRIENDS** is a 3D comic-styled open-world co-op action adventure featuring five super-powered cats, Armored Hero forms, Animal Mechs, and the combined **POWER TITAN** Giant Robot.
+**POWER FRIENDS** is a 3D comic-styled open-world co-op action adventure featuring the Power Cats and Power Dogs, armored hero forms, animal mechs, and a combined **Power Titan** for each squad.
 
 All 3D models, textures, fonts, audio, and touch/gamepad/keyboard controls are bundled inside the standalone builds — **no internet connection is required to play Solo or 2P Split-Screen**. Internet or local Wi-Fi is only needed for non-split-screen Online Co-op.
+
+## Choose your squad
+
+Choose **Power Cats** or **Power Dogs**, then pick one of the five portraits. Drag the model to rotate it. Animal, Armor, Zord and Titan are previews. Missions start in animal form. In split-screen the second player starts in the second slot, or the first if player one already chose the second.
+
+The two squads share five combat roles. The number keys follow the HUD order below.
+
+| Key | Power Cats | Power Dogs | Equipment |
+| --- | --- | --- | --- |
+| 1 | Red | Black Shepherd | Sword |
+| 2 | Blue | Purple Husky | Staff or lance |
+| 3 | Yellow | Orange Shiba | Claws or daggers |
+| 4 | Pink | Silver Collie | Energy bow |
+| 5 | Green | Crimson Mastiff | Heavy gauntlets |
+
+In WebRTC co-op, the host picks the squad. Both players should use the same build.
+
+![Power Friends hangar](docs/hangar.jpg)
 
 ## Downloads (Standalone Releases)
 Download the latest standalone binaries from [GitHub Releases](https://github.com/youngtoaster/power-friends/releases):
@@ -10,9 +28,9 @@ Download the latest standalone binaries from [GitHub Releases](https://github.co
 - **Android**: `POWER-FRIENDS-v<version>-Android.apk` (installable APK — built-in multi-touch controls & gamepad support)
 
 ## Controls
-- **Solo / P1 (Keyboard & Mouse)**: `WASD` Move • `Shift` Sprint • `Space` Jump / Pink Mech Flight • Drag Mouse / `Q`/`E` Camera • `F` or Right-Click Attack / Power Laser • `M` Morph • `Z` Animal Mech / Missiles • `G` Combine / Break Apart Giant Robot • `1–5` / `Tab` Switch Cat • `Esc` Pause / Menu • `F11` Fullscreen
-- **2P Split-Screen (P2)**: `Arrow Keys` Move • `Right Shift` / `/` / `Num0` Jump • `K` Sprint • `I` / `Enter` Attack / Chest Laser • `U` Morph / Missiles • `O` Mech / Aegis Shield • `P` Switch Cat
-- **PS5 / Xbox Controllers**: Left Stick Move • Right Stick Camera • Cross/A Jump • Square/X Attack • Triangle/Y Morph • Circle/B Mech • L1/LB Switch Cat • R1/RB Giant Robot • Options/Start Pause
+- **Solo / P1 (Keyboard & Mouse)**: `WASD` Move • `Shift` Sprint • `Space` Jump / Pink Mech Flight • Drag Mouse / `Q`/`E` Camera • `F` or Right-Click Attack / Power Laser • `M` Morph • `Z` Animal Mech / Missiles • `G` Combine / Break Apart Giant Robot • `1–5` / `Tab` Switch Hero • `Esc` Pause / Menu • `F11` Fullscreen
+- **2P Split-Screen (P2)**: `Arrow Keys` Move • `Right Shift` / `/` / `Num0` Jump • `K` Sprint • `I` / `Enter` Attack / Chest Laser • `U` Morph / Missiles • `O` Mech / Aegis Shield • `P` Switch Hero
+- **PS5 / Xbox Controllers**: Left Stick Move • Right Stick Camera • Cross/A Jump • Square/X Attack • Triangle/Y Morph • Circle/B Mech • L1/LB Switch Hero • R1/RB Giant Robot • Options/Start Pause
 - **Android / Touchscreens**: Built-in left virtual thumbstick, right-side swipe camera look, and action buttons for Attack/Laser, Jump/Fly, Morph, Mech/Missiles, and Giant Titan.
 
 ## Building & Releasing Updates

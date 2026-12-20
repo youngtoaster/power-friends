@@ -1,0 +1,229 @@
+#ui-root .title-shell {
+  grid-template-columns: min(38vw, 390px) 1fr;
+  padding: 0 3vw;
+  gap: 2vw;
+  background: linear-gradient(90deg, #050c1bfa, #091427c9 30%, transparent 62%);
+  align-items: center;
+}
+#ui-root .title-panel {
+  width: 100%;
+  gap: 10px;
+  max-height: 100dvh;
+  overflow: auto;
+  padding: 10px 0;
+  justify-content: center;
+}
+.title-panel .pf-logo-img {
+  max-height: 26dvh;
+  width: 96%;
+}
+#ui-root .title-dock {
+  background: #091629d9;
+  border: 1px solid #87beea44;
+  border-radius: 12px;
+  box-shadow: none;
+}
+.title-shell .pf-btn {
+  border-radius: 7px;
+}
+#ui-root #btn-play-solo {
+  background: linear-gradient(#ffe790, #ffa727);
+  color: #201632;
+  text-shadow: none;
+  border-color: #fff0a9;
+  box-shadow: 0 3px #b24a14;
+}
+#ui-root #btn-play-split,
+#ui-root #btn-play-online {
+  background: #17355b;
+  border-color: #5983aa;
+  box-shadow: none;
+}
+.hangar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 100dvh;
+  padding: 4dvh 0;
+  min-width: 0;
+  font:
+    700 14px ChakraPetch,
+    sans-serif;
+}
+.hangar button {
+  font: inherit;
+  cursor: pointer;
+  text-transform: uppercase;
+  border: none;
+  background: transparent;
+  color: #c0d3e7;
+  border-radius: 5px;
+  transition:
+    background-color 0.2s,
+    transform 0.2s;
+}
+.hangar button:hover {
+  color: white;
+  background-color: #34476a;
+}
+.hangar .teams,
+.hangar .forms,
+.hangar .faces {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+}
+.hangar .teams,
+.hangar .forms {
+  border: 1px solid #99cffc4a;
+  background: #061123d9;
+  padding: 4px;
+  border-radius: 8px;
+}
+.teams button {
+  padding: 8px 22px;
+  letter-spacing: 0.055em;
+}
+.hangar button[aria-pressed='true'] {
+  color: #10192e;
+  background-color: #ffda70;
+}
+.turn {
+  flex: 1;
+  touch-action: none;
+  cursor: grab;
+  width: 100%;
+}
+.turn:active {
+  cursor: grabbing;
+}
+.selection {
+  display: grid;
+  gap: 1.5dvh;
+  width: min(100%, 390px);
+}
+.identity {
+  text-align: center;
+  text-shadow: 0 2px 6px #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+.identity b {
+  font: normal clamp(24px, 4.6dvh, 45px) Bangers;
+  letter-spacing: 0.05em;
+  color: white;
+}
+.identity span {
+  color: #ffda70;
+}
+.faces button {
+  width: min(17%, 8.7dvh);
+  aspect-ratio: 1;
+  border: 2px solid #72849a;
+  border-radius: 12px;
+  filter: brightness(0.72);
+}
+.faces button[aria-pressed='true'],
+.faces button:hover {
+  border-color: #ffd566;
+  filter: none;
+  transform: translateY(-3px);
+  box-shadow: 0 0 14px #ffc64769;
+}
+.forms button {
+  flex: 1;
+  padding: 7px 0;
+  font-size: 12px;
+}
+@media (max-aspect-ratio: 1/1) {
+  #ui-root .title-shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr auto;
+    background: linear-gradient(0deg, #050c1b, transparent 70%);
+    justify-items: center;
+    gap: 0;
+  }
+  #ui-root .title-panel {
+    grid-row: 2;
+    padding: 7px 0 max(8px, env(safe-area-inset-bottom));
+    gap: 4px;
+  }
+  .title-panel > div:first-child {
+    position: absolute;
+    top: 1dvh;
+    left: 0;
+    width: 100%;
+  }
+  .title-panel .pf-logo-img {
+    max-height: 11dvh;
+  }
+  .hangar {
+    height: 100%;
+    width: 100%;
+    padding: 13dvh 0 0;
+    min-height: 0;
+  }
+  .selection {
+    gap: 6px;
+  }
+  .faces button {
+    width: min(14%, 6.5dvh);
+  }
+  #ui-root .title-dock {
+    gap: 6px;
+    padding: 7px;
+  }
+  #ui-root .title-dock .pf-btn {
+    padding: 7px !important;
+    min-height: 32px;
+  }
+  .title-panel > div:last-child,
+  .title-dock > div:nth-child(3) {
+    display: none !important;
+  }
+  .teams button {
+    font-size: 12px;
+    padding: 5px 12px;
+  }
+}
+@media (max-height: 570px) and (orientation: landscape) {
+  #ui-root .title-panel {
+    gap: 4px;
+    justify-content: flex-start;
+  }
+  .title-panel > div:last-child,
+  .title-dock > div:nth-child(3) {
+    display: none !important;
+  }
+  #ui-root .title-dock {
+    padding: 6px;
+    gap: 6px;
+  }
+  #ui-root .title-dock .pf-btn {
+    min-height: 30px;
+    padding: 6px !important;
+    font-size: 11px !important;
+  }
+  #ui-root #btn-play-solo {
+    font-size: 20px !important;
+  }
+  .hangar {
+    padding: 2dvh 0;
+  }
+  .teams button,
+  .forms button {
+    padding: 4px 6px;
+    font-size: 11px;
+  }
+  .selection {
+    gap: 5px;
+  }
+  .faces button {
+    width: min(12%, 10dvh);
+  }
+  .title-utility-row {
+    flex-wrap: wrap;
+  }
+}

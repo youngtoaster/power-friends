@@ -1,6 +1,7 @@
+import {buildSquad} from './squad';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { CAT_ORDER, CAT_SPECS, CatId, FormMode } from './types';
+import { CatId, FormMode } from './types';
 import { BodyMirrorPose } from './bodyControlLogic';
 import {
   createOverhauledToonGradient,
@@ -16,9 +17,10 @@ import {
   attachMegaZordUpgrades,
   convertHeroFormMaterial,
 } from './heroOverhaul';
-import { getHeroOutlineProfile, type HeroFormKind } from './heroOverhaulLogic';
+import { type HeroFormKind } from './heroOverhaulLogic';
 
 export interface LoadedModels {
+  armorMap: THREE.Texture;
   kitties: Record<CatId, THREE.Group>;
   heroes: Record<CatId, THREE.Group>;
   mechs: Record<CatId, THREE.Group>;
@@ -706,29 +708,17 @@ function normalizeModel(scene: THREE.Object3D, opts: NormalizeOptions): THREE.Gr
   return wrap;
 }
 
-const CAT_RIM_COLORS: Record<CatId, number> = {
-  red: 0xffc470,
-  blue: 0x70e4ff,
-  yellow: 0xfff08a,
-  pink: 0xffa6e8,
-  green: 0x8cffb0,
-};
-
 export async function loadAllModels(onProgress?: (pct: number) => void): Promise<LoadedModels> {
   const loader = new GLTFLoader();
   const tasks: Array<() => Promise<void>> = [];
   let done = 0;
-  const total = 28;
+  const total = 13;
 
   const tick = () => {
     done++;
     onProgress?.(Math.round((done / total) * 100));
   };
 
-  const kitties = {} as Record<CatId, THREE.Group>;
-  const heroes = {} as Record<CatId, THREE.Group>;
-  const mechs = {} as Record<CatId, THREE.Group>;
-  let giant = new THREE.Group();
   let ratGrunt = new THREE.Group();
   let ratBoss = new THREE.Group();
   let citizen = new THREE.Group();
@@ -744,77 +734,6 @@ export async function loadAllModels(onProgress?: (pct: number) => void): Promise
     carVan: new THREE.Group(),
   };
 
-  const kittyOutline = getHeroOutlineProfile('kitty');
-  const heroOutline = getHeroOutlineProfile('hero');
-  const mechOutline = getHeroOutlineProfile('mech');
-  const giantOutline = getHeroOutlineProfile('giant');
-
-  for (const id of CAT_ORDER) {
-    const rimHex = CAT_RIM_COLORS[id];
-    tasks.push(async () => {
-      const gltf = await loader.loadAsync(`assets/models/kitty_${id}.glb`);
-      kitties[id] = normalizeModel(gltf.scene, {
-        outlineThickness: kittyOutline.outlineThickness,
-        addPanelEdges: kittyOutline.addPanelEdges,
-        rimStrength: 0.74,
-        rimColorHex: rimHex,
-        specStrength: 0.16,
-        halftoneStrength: 0.08,
-        furSoftness: 1.0,
-        heroForm: 'kitty',
-        heroCatId: id,
-      });
-      tick();
-    });
-    tasks.push(async () => {
-      const gltf = await loader.loadAsync(`assets/models/hero_${id}.glb`);
-      heroes[id] = normalizeModel(gltf.scene, {
-        outlineThickness: heroOutline.outlineThickness,
-        addPanelEdges: heroOutline.addPanelEdges,
-        rimStrength: 0.62,
-        rimColorHex: rimHex,
-        specStrength: 0.48,
-        halftoneStrength: 0.12,
-        heroArmor: true,
-        heroForm: 'hero',
-        heroCatId: id,
-      });
-      tick();
-    });
-    tasks.push(async () => {
-      const gltf = await loader.loadAsync(`assets/models/mech_${id}.glb`);
-      mechs[id] = normalizeModel(gltf.scene, {
-        outlineThickness: mechOutline.outlineThickness,
-        addPanelEdges: mechOutline.addPanelEdges,
-        panelEdgeAngle: mechOutline.panelEdgeAngle,
-        rimStrength: 0.94,
-        rimColorHex: rimHex,
-        specStrength: 0.82,
-        halftoneStrength: 0.16,
-        heroArmor: true,
-        heroForm: 'mech',
-        heroCatId: id,
-      });
-      tick();
-    });
-  }
-
-  tasks.push(async () => {
-    const gltf = await loader.loadAsync('assets/models/giant_defender.glb');
-    giant = normalizeModel(gltf.scene, {
-      outlineThickness: giantOutline.outlineThickness,
-      addPanelEdges: giantOutline.addPanelEdges,
-      panelEdgeAngle: giantOutline.panelEdgeAngle,
-      rimStrength: 0.98,
-      rimColorHex: 0xffe488,
-      specStrength: 0.86,
-      halftoneStrength: 0.18,
-      heroArmor: true,
-      heroForm: 'giant',
-      heroCatId: 'giant',
-    });
-    tick();
-  });
   tasks.push(async () => {
     const gltf = await loader.loadAsync('assets/models/rat_grunt.glb');
     ratGrunt = normalizeModel(gltf.scene, {
@@ -948,9 +867,10 @@ export async function loadAllModels(onProgress?: (pct: number) => void): Promise
     tick();
   });
 
-  await Promise.all(tasks.map((t) => t()));
+  const [cats] = await Promise.all([buildSquad("cats"), ...tasks.map(t => t())]);
+  tick();
 
-  return { kitties, heroes, mechs, giant, ratGrunt, ratBoss, citizen, props };
+  return { ...cats, ratGrunt, ratBoss, citizen, props };
 }
 
 export function resetKittyPose(root: THREE.Object3D): void {
@@ -1569,10 +1489,10 @@ export function animateCharacterModel(
       armR.rotation.x = wallRunning
         ? 0.38 - runSwingR * 0.5
         : grounded
-          ? armRIdleX * idleAmt - runSwingL * 0.88 - atkR - morphSurge * 0.45
+          ? armRIdleX * .36 * idleAmt - runSwingL * 0.88 - atkR - morphSurge * 0.45
           : -0.62 - jumpFactor * 0.28 - atkR;
       armR.rotation.z =
-        armRIdleZ * idleAmt -
+        -armRIdleZ * .56 * idleAmt +
         0.16 * moveAmt -
         atkPulse * (isRed ? 0.52 : 0.38) -
         morphSurge * 0.65 -
@@ -1581,17 +1501,17 @@ export function animateCharacterModel(
     }
     if (forearmR) {
       forearmR.rotation.x = grounded
-        ? foreRIdleX * idleAmt - (0.72 + sprintBlend * 0.25) * moveAmt + atkPulse * (isPink ? -0.45 : 0.62)
+        ? foreRIdleX * .49 * idleAmt - (0.72 + sprintBlend * 0.25) * moveAmt + atkPulse * (isPink ? -0.45 : 0.62)
         : -0.45 + atkPulse * 0.45;
     }
     if (armL) {
       armL.rotation.x = wallRunning
         ? 0.32 - runSwingL * 0.5
         : grounded
-          ? armLIdleX * idleAmt - runSwingR * 0.88 - atkL - morphSurge * 0.45
+          ? armLIdleX * .36 * idleAmt - runSwingR * 0.88 - atkL - morphSurge * 0.45
           : -0.46 + jumpFactor * 0.22 - atkL;
       armL.rotation.z =
-        armLIdleZ * idleAmt +
+        -armLIdleZ * .56 * idleAmt -
         0.16 * moveAmt +
         atkPulse * (isYellow || isGreen ? 0.44 : 0.24) +
         morphSurge * 0.65 +
@@ -1600,7 +1520,7 @@ export function animateCharacterModel(
     }
     if (forearmL) {
       forearmL.rotation.x = grounded
-        ? foreLIdleX * idleAmt - (0.75 + sprintBlend * 0.25) * moveAmt + atkPulse * (isPink ? 0.58 : 0.36)
+        ? foreLIdleX * .49 * idleAmt - (0.75 + sprintBlend * 0.25) * moveAmt + atkPulse * (isPink ? 0.58 : 0.36)
         : -0.65;
     }
 

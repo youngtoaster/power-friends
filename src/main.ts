@@ -1,3 +1,5 @@
+import { Hangar } from './hangar';
+import { buildSquad, type Team } from './squad';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -35,7 +37,6 @@ import {
 import { buildTownWorld, DestructionFeedback, TownWorld } from './world';
 import {
   animateCharacterModel,
-  animateSittingKitty,
   createContactShadowMesh,
   loadAllModels,
   LoadedModels,
@@ -196,7 +197,11 @@ class PowerFriendsGame {
   private ui!: GameUI;
   private touch!: TouchControls;
   private net!: MultiplayerLink;
-  private titlePerches = new Map<CatId, { anchor: THREE.Object3D; yaw: number; scale: number }>();
+  private hangar!: Hangar;
+  private squads!: Record<Team, Awaited<ReturnType<typeof buildSquad>>>;
+  private currentTeam: Team = 'cats';
+  private titanRig!: THREE.Group;
+
   private lookPointerId: number | null = null;
   private remoteCatId: CatId | null = null;
   private lastRemoteAttackSeq = -1;
@@ -455,12 +460,13 @@ class PowerFriendsGame {
       this.syncUi();
     });
 
-    // Load all 25 Blender GLB models (characters, mechs, enemies, citizens, town props)
-    this.models = await loadAllModels();
+    const [models,dogs] = await Promise.all([loadAllModels(),buildSquad('dogs')]);
+    this.models = models;
+    this.squads = {cats: models, dogs};
 
     // Build Open-World Town using sculpted props & anisotropic textures
     const maxAniso = Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
-    this.world = buildTownWorld(this.models, maxAniso);
+    this.world = buildTownWorld(this.models, maxAniso, dogs.armorMap);
     this.scene.add(this.world.group);
     this.applyDayNightVisuals();
 
@@ -472,7 +478,12 @@ class PowerFriendsGame {
     this.net = new MultiplayerLink(
       (payload) => {
         if (this.mode !== 'online') return;
-        // If joining as guest and host is on our current cat, automatically yield to next free cat
+        if (this.screen !== 'playing') return;
+        if (this.net.isGuest && (payload.team === 'cats' || payload.team === 'dogs') && payload.team !== this.currentTeam) {
+          this.hangar.selectTeam(payload.team);
+          this.equipTeam(payload.team);
+          this.showToast(payload.team === 'dogs' ? 'Joined Power Dogs' : 'Joined Power Cats');
+        }
         if (payload.catId === this.p1Cat && this.net.isGuest) {
           const nextFree = CAT_ORDER.find((c) => c !== payload.catId);
           if (nextFree) {
@@ -590,6 +601,8 @@ class PowerFriendsGame {
       },
     });
 
+    this.hangar = new Hangar(this.squads,this.scene.environment);
+    document.getElementById('boot')?.remove();
     // Hydrate saved progress asynchronously
     loadProgress().then((prog) => {
       this.bestScore = prog.bestScore;
@@ -690,7 +703,9 @@ class PowerFriendsGame {
     }
 
     // Giant Robot ("Feline Titan")
-    this.giantGroup = this.models.giant.clone();
+    this.giantGroup = new THREE.Group();
+    this.titanRig = this.models.giant.clone();
+    this.giantGroup.add(this.titanRig);
     this.giantGroup.visible = false;
     this.scene.add(this.giantGroup);
 
@@ -724,7 +739,7 @@ class PowerFriendsGame {
     this.giantShadow.visible = false;
     this.scene.add(this.giantShadow);
 
-    this.setupTitlePerches();
+
 
     // Massive Feline Laser Beam from Lion Chest! (HDR white-hot core + plasma sheath + ink shock collar)
     const beamGeo = new THREE.CylinderGeometry(1.75, 0.85, 68, 18, 1, true);
@@ -1128,26 +1143,21 @@ class PowerFriendsGame {
     return boss;
   }
 
-  private setupTitlePerches(): void {
-    const head = this.giantGroup.getObjectByName('Head') ?? this.giantGroup;
-    const armL = this.giantGroup.getObjectByName('ArmL') ?? this.giantGroup;
-    const armR = this.giantGroup.getObjectByName('ArmR') ?? this.giantGroup;
-
-    const addPerch = (catId: CatId, parent: THREE.Object3D, x: number, y: number, z: number, yaw: number, scale: number) => {
-      const anchor = new THREE.Object3D();
-      anchor.position.set(x, y, z);
-      parent.add(anchor);
-      this.titlePerches.set(catId, { anchor, yaw, scale });
-    };
-
-    // Red sits proudly atop the Giant Robot's head between the helmet ears
-    addPerch('red', head, 0, 1.43, -0.02, 0, 1.44);
-    // Pink & Blue sit side-by-side on the left shoulder pauldron
-    addPerch('pink', armL, -0.76, 1.43, 0.08, 0.25, 1.34);
-    addPerch('blue', armL, 0.06, 1.43, 0.16, 0.10, 1.34);
-    // Yellow sits perched atop the right shoulder missile pod, Green on the inner right shoulder pauldron top
-    addPerch('yellow', armR, 0.46, 2.28, -0.04, -0.22, 1.34);
-    addPerch('green', armR, -0.34, 1.58, 0.28, -0.10, 1.34);
+  private equipTeam(team: Team) {
+    if (team === this.currentTeam) return;
+    this.currentTeam = team;
+    const squad = this.squads[team];
+    for (const id of CAT_ORDER) {
+      const entry = this.catMeshes.get(id)!;
+      entry.wrap.remove(entry.kitty,entry.hero,entry.mech);
+      entry.kitty = squad.kitties[id].clone();
+      entry.hero = squad.heroes[id].clone();
+      entry.mech = squad.mechs[id].clone();
+      entry.wrap.add(entry.kitty,entry.hero,entry.mech);
+    }
+    this.giantGroup.remove(this.titanRig);
+    this.titanRig = squad.giant.clone();
+    this.giantGroup.add(this.titanRig);
   }
 
   public startGame(mode: PlayMode = 'solo'): void {
@@ -1157,8 +1167,9 @@ class PowerFriendsGame {
     this.screen = 'playing';
     this.victory = false;
     this.paused = false;
-    this.p1Cat = 'red';
-    this.p2Cat = 'blue';
+    this.equipTeam(this.hangar.team);
+    this.p1Cat = this.hangar.id;
+    this.p2Cat = this.p1Cat === 'blue' ? 'red' : 'blue';
     this.giantActive = false;
     this.giantSequence = 'none';
     this.giantBreakExplosive = false;
@@ -1226,7 +1237,12 @@ class PowerFriendsGame {
     this.syncUi();
     // Snap follow camera immediately so the title diorama never lingers for a frame
     const p1Start = this.cats.get(this.p1Cat)!;
-    this.positionFollowCamera(this.camera1, p1Start.pos, this.cam1Yaw, this.cam1Pitch, 7.0, 1.4);
+    this.snapCameraNextFrame = true;
+    this.positionFollowCamera(this.camera1, p1Start.pos, this.cam1Yaw, this.cam1Pitch, 4.3, .84);
+    if (mode === 'split') {
+      this.snapCameraNextFrame = true;
+      this.positionFollowCamera(this.camera2, this.cats.get(this.p2Cat)!.pos, this.cam2Yaw, this.cam2Pitch, 4.3, .84);
+    }
     if (!this.isSoftwareGl) this.renderFrame();
   }
 
@@ -1427,7 +1443,7 @@ class PowerFriendsGame {
       this.audio.play('demorph');
       this.vfx.spawnDemorphBurst(cat.pos, CAT_SPECS[catId].colorNum);
       this.triggerActionFlash(cat.pos, CAT_SPECS[catId].colorNum, 28, 0.22);
-      this.showToast(`${CAT_SPECS[catId].name}: KITTY FORM!`);
+      this.showToast(`${CAT_SPECS[catId].name}: ANIMAL FORM!`);
     }
     this.syncTouchGamepad();
     this.syncUi();
@@ -1450,7 +1466,7 @@ class PowerFriendsGame {
     if (slot === 1) this.p1Cat = targetId;
     else this.p2Cat = targetId;
 
-    this.audio.play('meow');
+    this.audio.play(this.currentTeam === 'dogs' ? 'ui' : 'meow');
     this.showToast(`Switched to ${CAT_SPECS[targetId].name}!`);
     this.syncTouchGamepad();
     this.syncUi();
@@ -2885,7 +2901,7 @@ class PowerFriendsGame {
         return;
       }
 
-      if (this.screen === 'title' && (code === 'Enter' || code === 'Space')) {
+      if (this.screen === 'title' && !(e.target instanceof HTMLButtonElement) && (code === 'Enter' || code === 'Space')) {
         e.preventDefault();
         this.startGame('solo');
         return;
@@ -3029,61 +3045,8 @@ class PowerFriendsGame {
       advanceDayNight(this.dayNightState, rawDt * 0.5);
       this.applyDayNightVisuals();
       updateSharedModelShaderTime(this.elapsedTime);
-      this.world.update(this.elapsedTime, rawDt);
-
-      if (this.screen === 'title') {
-        // Main Menu Diorama: Giant Robot standing heroically with all 5 cats sitting on its head and shoulders
-        this.giantGroup.visible = true;
-        this.giantGroup.position.set(0, 0.28, 17.5);
-        this.giantGroup.rotation.set(0, 0, 0);
-        this.giantGroup.scale.setScalar(1.0);
-        this.giantShadow.visible = true;
-        this.giantShadow.position.set(0, 0.305, 17.5);
-        this.giantShadow.scale.setScalar(1.0);
-        animateCharacterModel(this.giantGroup, 'giant', this.elapsedTime, 0, 0, true, 0, false, undefined, 0, 'none');
-        this.giantGroup.updateMatrixWorld(true);
-
-        CAT_ORDER.forEach((id, idx) => {
-          const cat = this.cats.get(id)!;
-          cat.animTime += rawDt;
-          const m = this.catMeshes.get(id)!;
-          m.wrap.visible = true;
-          m.kitty.visible = true;
-          m.hero.visible = false;
-          m.mech.visible = false;
-          const cs = this.catShadows.get(id);
-          if (cs) cs.visible = false;
-
-          const perch = this.titlePerches.get(id);
-          if (perch) {
-            perch.anchor.getWorldPosition(m.wrap.position);
-            m.wrap.rotation.set(0, perch.yaw, 0);
-            m.wrap.scale.setScalar(perch.scale);
-          }
-          animateSittingKitty(m.kitty, cat.animTime, idx * 1.15);
-        });
-
-        const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-        const isNarrow = window.innerWidth <= 780 || aspect < 1.05;
-        const t = timeMs * 0.00028;
-        if (isNarrow) {
-          const aspectDistBoost = aspect < 0.85 ? (0.85 - aspect) * 18.0 : 0;
-          this.camera1.position.set(
-            Math.sin(t) * 2.8,
-            9.8 + Math.cos(t * 0.7) * 0.35,
-            37.5 + aspectDistBoost + Math.cos(t) * 0.8
-          );
-          this.camera1.lookAt(0, 7.3, 17.5);
-        } else {
-          // Asymmetric desktop hero framing: place Giant Robot + 5 sitting cats cleanly on the right 60% clear of the left menu column
-          this.camera1.position.set(
-            -2.4 + Math.sin(t) * 2.4,
-            10.2 + Math.cos(t * 0.7) * 0.4,
-            32.6 + Math.cos(t) * 0.7
-          );
-          this.camera1.lookAt(-3.6, 8.2, 17.5);
-        }
-      } else {
+      if (this.screen === 'gameover') {
+        this.world.update(this.elapsedTime, rawDt);
         const t = timeMs * 0.00028;
         this.camera1.position.set(Math.sin(t) * 5.2, 2.4, 30.8 + Math.cos(t) * 1.2);
         this.camera1.lookAt(0, 0.9, 21);
@@ -3351,6 +3314,7 @@ class PowerFriendsGame {
         this.netSendAccum = 0;
         const p1 = this.cats.get(this.p1Cat)!;
         this.net.sendState({
+          team: this.currentTeam,
           catId: this.p1Cat,
           form: p1.form,
           x: p1.pos.x,
@@ -4321,8 +4285,13 @@ class PowerFriendsGame {
     const w = window.innerWidth;
     const h = Math.max(1, window.innerHeight);
 
+    if (this.screen === 'title') {
+      this.hangar.render(this.renderer,this.elapsedTime);
+      return;
+    }
+
     // Unified full-screen view whenever Giant Robot is active OR during combining/break-apart cinematics!
-    const useSplitScreen = this.screen === 'playing' && this.mode === 'split' && this.giantSequence === 'none';
+    const useSplitScreen = this.screen === 'playing' && this.mode === 'split' && !this.giantActive && this.giantSequence === 'none';
 
     if (useSplitScreen) {
       this.reticleScreen.visible = false;
@@ -4331,8 +4300,8 @@ class PowerFriendsGame {
 
       // P1 Left Viewport
       const p1 = this.cats.get(this.p1Cat)!;
-      const dist1 = p1.form === 'mech' ? 11.5 : 7.2;
-      const h1 = p1.form === 'mech' ? 2.5 : 1.4;
+      const dist1 = p1.form === 'mech' ? 10.3 : p1.form === 'kitty' ? 4.3 : 5.7;
+      const h1 = p1.form === 'mech' ? 2.5 : p1.form === 'kitty' ? .84 : 1.37;
       this.positionFollowCamera(this.camera1, p1.pos, this.cam1Yaw, this.cam1Pitch, dist1, h1);
       this.camera1.aspect = halfW / h;
       this.camera1.updateProjectionMatrix();
@@ -4342,8 +4311,8 @@ class PowerFriendsGame {
 
       // P2 Right Viewport
       const p2 = this.cats.get(this.p2Cat)!;
-      const dist2 = p2.form === 'mech' ? 11.5 : 7.2;
-      const h2 = p2.form === 'mech' ? 2.5 : 1.4;
+      const dist2 = p2.form === 'mech' ? 10.3 : p2.form === 'kitty' ? 4.3 : 5.7;
+      const h2 = p2.form === 'mech' ? 2.5 : p2.form === 'kitty' ? .84 : 1.37;
       this.positionFollowCamera(this.camera2, p2.pos, this.cam2Yaw, this.cam2Pitch, dist2, h2);
       this.camera2.aspect = (w - halfW) / h;
       this.camera2.updateProjectionMatrix();
@@ -4396,8 +4365,8 @@ class PowerFriendsGame {
         } else {
           const p1 = this.cats.get(this.p1Cat)!;
           const isSeq = this.giantSequence !== 'none';
-          let dist1 = p1.form === 'mech' ? 12.2 : 7.0;
-          let h1 = p1.form === 'mech' ? 2.6 : 1.4;
+          let dist1 = p1.form === 'mech' ? 10.3 : p1.form === 'kitty' ? 4.3 : 5.7;
+          let h1 = p1.form === 'mech' ? 2.5 : p1.form === 'kitty' ? .84 : 1.37;
           if (this.giantSequence === 'combining') {
             const t = this.giantSeqTimer;
             if (t < 0.95) {
@@ -4423,7 +4392,7 @@ class PowerFriendsGame {
           }
           this.positionFollowCamera(
             this.camera1,
-            isSeq ? this.giantPos : p1.pos,
+            isSeq || this.giantActive ? this.giantPos : p1.pos,
             this.cam1Yaw,
             this.cam1Pitch,
             dist1,
@@ -4631,6 +4600,7 @@ class PowerFriendsGame {
         const destroyed = self.world.getDestroyedCounts();
         return {
           screen: self.screen,
+          team: self.hangar.team,
           mode: self.mode,
           score: self.score,
           lives: self.lives,
@@ -4919,7 +4889,13 @@ async function boot(): Promise<void> {
   }
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
   const game = new PowerFriendsGame(canvas);
-  await game.init();
+  try {
+    await game.init();
+  } catch(error) {
+    console.error(error);
+    const loading = document.querySelector('#boot span');
+    if (loading) loading.textContent = 'Unable to load the game. Check WebGL support and reload.';
+  }
 }
 
 boot();

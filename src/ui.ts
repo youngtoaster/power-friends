@@ -195,9 +195,6 @@ export class GameUI {
       <div class="title-panel">
         <div style="display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;">
           <img src="assets/branding/power_friends_logo.png" alt="POWER FRIENDS" class="pf-logo-img" />
-          <div style="color:#ffd84a;font-family:'ChakraPetch',sans-serif;font-size:12px;letter-spacing:0.14em;text-transform:uppercase;text-shadow:0 2px 10px rgba(0,0,0,0.75);">
-            Mega Zord vs Math &amp; Word Monsters
-          </div>
         </div>
 
         <div class="title-dock">
@@ -313,7 +310,7 @@ export class GameUI {
               <span><span class="pf-kbd">M</span> Morph</span>
               <span><span class="pf-kbd">Z</span> Animal Zord</span>
               <span><span class="pf-kbd">G</span> Mega Zord</span>
-              <span><span class="pf-kbd">1–5</span> Switch Cat</span>
+              <span><span class="pf-kbd">1–5</span> Switch Hero</span>
               <span><span class="pf-kbd">Q/E</span> Camera</span>
               <span><span class="pf-kbd">Esc</span> Pause</span>
             </div>
@@ -328,7 +325,7 @@ export class GameUI {
               <span><span class="pf-kbd">I</span> Attack/Laser</span>
               <span><span class="pf-kbd">U</span> Morph/Missiles</span>
               <span><span class="pf-kbd">O</span> Zord/Shield</span>
-              <span><span class="pf-kbd">P</span> Switch Cat</span>
+              <span><span class="pf-kbd">P</span> Switch Hero</span>
             </div>
             <div style="margin-top:6px;font-size:12px;color:#9eb5e0;">
               Full plug-and-play support for up to 4 PS5 / Xbox controllers and touch screens.
@@ -504,7 +501,7 @@ export class GameUI {
         <div id="hud-p1-card" class="pf-panel hud-hero-card">
           <div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px;">
             <span id="hud-p1-name" style="font-family:'Bangers',sans-serif;font-size:23px;letter-spacing:0.055em;color:#ffd84a;line-height:1;">RED CAT</span>
-            <span id="hud-p1-form" style="font-family:'ChakraPetch',sans-serif;font-size:10.5px;color:#82dcff;letter-spacing:0.07em;">KITTY FORM</span>
+            <span id="hud-p1-form" style="font-family:'ChakraPetch',sans-serif;font-size:10.5px;color:#82dcff;letter-spacing:0.07em;">ANIMAL FORM</span>
           </div>
           <div class="hud-hp-track">
             <div id="hud-p1-hp" class="hud-hp-fill" style="width:100%;background:linear-gradient(90deg,#1fc762,#62ff96);"></div>
@@ -557,12 +554,12 @@ export class GameUI {
           <div id="hud-p2-card" class="pf-panel" style="display:none;padding:9px 13px;min-width:205px;border-top:2px solid #52e8ff;">
             <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;">
               <span id="hud-p2-name" style="font-family:'Bangers',sans-serif;font-size:19px;letter-spacing:0.05em;color:#78c4ff;">P2: BLUE CAT</span>
-              <span id="hud-p2-form" style="font-family:'ChakraPetch',sans-serif;font-size:10.5px;color:#9de1ff;">KITTY</span>
+              <span id="hud-p2-form" style="font-family:'ChakraPetch',sans-serif;font-size:10.5px;color:#9de1ff;">ANIMAL</span>
             </div>
             <div class="hud-hp-track" style="height:8px;margin-top:5px;">
               <div id="hud-p2-hp" class="hud-hp-fill" style="width:100%;background:linear-gradient(90deg,#1a8cff,#52e8ff);"></div>
             </div>
-            <div id="hud-p2-controls" style="margin-top:5px;font-size:10px;color:#adc0e6;">Arrows/Pad2 · I Atk · U Morph · O Mech · P Cat</div>
+            <div id="hud-p2-controls" style="margin-top:5px;font-size:10px;color:#adc0e6;">Arrows/Pad2 · I Atk · U Morph · O Mech · P Hero</div>
           </div>
         </div>
       </div>
@@ -1012,7 +1009,7 @@ export class GameUI {
 
     if (s.screen !== this.lastScreen) {
       this.lastScreen = s.screen;
-      this.titleEl.style.display = s.screen === 'title' ? 'flex' : 'none';
+      this.titleEl.style.display = s.screen === 'title' ? 'grid' : 'none';
       this.hudEl.style.display = s.screen === 'playing' ? 'flex' : 'none';
       this.gameoverEl.style.display = s.screen === 'gameover' ? 'flex' : 'none';
       if (s.screen !== 'playing') {
@@ -1157,7 +1154,7 @@ export class GameUI {
 
     const p1Name = this.hudEl.querySelector('#hud-p1-name') as HTMLElement;
     p1Name.textContent = s.giantActive ? 'MEGA ZORD' : spec1.name.toUpperCase();
-    p1Name.style.color = s.giantActive ? '#ffd84a' : HUD_HERO_TEXT_HEX[s.p1.catId];
+    p1Name.style.color = s.giantActive ? '#ffd84a' : spec1.name.endsWith('Dog') ? '#fff' : HUD_HERO_TEXT_HEX[s.p1.catId];
 
     const p1Form = this.hudEl.querySelector('#hud-p1-form') as HTMLElement;
     p1Form.textContent = s.giantActive
@@ -1170,7 +1167,7 @@ export class GameUI {
           ? 'ARMORED HERO'
           : s.p1.wallRunning
             ? 'WALL-RUN'
-            : 'KITTY FORM';
+            : 'ANIMAL FORM';
 
     const hpPct = Math.max(0, Math.min(100, (s.p1.hp / s.p1.maxHp) * 100));
     const hpBar = this.hudEl.querySelector('#hud-p1-hp') as HTMLElement;
@@ -1276,14 +1273,14 @@ export class GameUI {
           ? 'ZORD'
           : s.p2.form === 'hero'
             ? 'HERO'
-            : 'KITTY';
+            : 'ANIMAL';
       (this.hudEl.querySelector('#hud-p2-hp') as HTMLElement).style.width = `${Math.max(
         0,
         (s.p2.hp / s.p2.maxHp) * 100
       )}%`;
       (this.hudEl.querySelector('#hud-p2-controls') as HTMLElement).textContent = s.giantActive
         ? 'Arrows/Pad2 Aim · I/RT Laser · U Missiles · O Shield'
-        : 'Arrows/Pad2 · I Atk · U Morph · O Zord · P Cat';
+        : 'Arrows/Pad2 · I Atk · U Morph · O Zord · P Hero';
     } else {
       p2Card.style.display = 'none';
     }
@@ -1297,7 +1294,7 @@ export class GameUI {
 
     // Action button dynamic labels (preserving clean keycaps!)
     (this.hudEl.querySelector('#btn-act-morph .act-label') as HTMLElement).textContent =
-      s.p1.form === 'kitty' ? 'Morph Up' : 'Kitty Form';
+      s.p1.form === 'kitty' ? 'Morph Up' : 'Animal Form';
     (this.hudEl.querySelector('#btn-act-mech .act-label') as HTMLElement).textContent =
       s.giantActive ? 'Missiles' : s.p1.form === 'mech' ? 'Exit Zord' : 'Call Zord';
 
@@ -1321,6 +1318,8 @@ export class GameUI {
       const form = s.catForms[catId];
       const formTag = form === 'mech' ? ' · Z' : form === 'hero' ? ' · H' : '';
       const spec = CAT_SPECS[catId];
+      const dot = btn.querySelector<HTMLElement>('.pf-squad-dot')!;
+      dot.style.background = dot.style.color = spec.colorHex;
       const short = spec.name.split(' ')[0].toUpperCase();
       btn.classList.toggle('is-active', occ === 'p1');
       if (occ === 'p1') {

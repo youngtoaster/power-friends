@@ -1,3 +1,4 @@
+import { helmets, order, teams, type Team } from './squad';
 import * as THREE from 'three';
 import { BuildingBox, DestructibleProp, PropKind } from './types';
 import type { DayNightSample } from './dayNightCycle';
@@ -458,30 +459,37 @@ function createSkylineFacadeTexture(maxAnisotropy = 8): THREE.CanvasTexture {
 /**
  * Generates colorful comic streetlamp & rooftop pennant banner textures.
  */
-function createBannerTexture(bgHex: string, emblemHex: string): THREE.CanvasTexture {
+function createBannerTexture(team: Team, index: number, armor: THREE.Texture): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 256;
+  canvas.width = 256;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = bgHex;
+  ctx.scale(2, 2);
+  const {colorHex, accentHex: emblemHex} = teams[team][order[index]];
+  ctx.fillStyle = colorHex;
   ctx.fillRect(0, 0, 128, 256);
 
   ctx.strokeStyle = '#101422';
   ctx.lineWidth = 10;
   ctx.strokeRect(6, 6, 116, 244);
 
-  ctx.fillStyle = emblemHex;
+  const [x,top,r,bottom] = helmets[team][index];
+  ctx.save();
   ctx.beginPath();
-  ctx.arc(64, 132, 24, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.arc(64, 87, 51, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.drawImage(armor.image as HTMLImageElement, x-66, (top+bottom)/2-66, 132,132, 13,36,102,102);
+  ctx.restore();
+  ctx.lineWidth=4;
+  ctx.strokeStyle=emblemHex;
   ctx.stroke();
-  for (const [dx, dy] of [[-24, -28], [-8, -38], [10, -38], [24, -28]]) {
-    ctx.beginPath();
-    ctx.arc(64 + dx, 132 + dy, 9, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  }
-
+  ctx.textAlign='center';
+  ctx.font='28px Bangers';
+  ctx.fillStyle='#fff';
+  ctx.shadowColor='#000';
+  ctx.shadowBlur=5;
+  ctx.fillText('POWER',64,184);
+  ctx.fillText(team.toUpperCase(),64,214);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -1081,7 +1089,7 @@ function createFountainWaterMaterial(): { mat: THREE.ShaderMaterial; uTime: { va
   return { mat, uTime };
 }
 
-export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWorld {
+export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8, dogArmor?: THREE.Texture): TownWorld {
   const group = new THREE.Group();
   const buildings: BuildingBox[] = [];
   const props: DestructibleProp[] = [];
@@ -1830,13 +1838,10 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
     depthWrite: false,
   });
   const lightPoolGeo = new THREE.PlaneGeometry(7.2, 7.2);
-  const bannerMats = [
-    makeWavingFlagMat(createBannerTexture('#e52521', '#ffd83b')),
-    makeWavingFlagMat(createBannerTexture('#1868e0', '#ffffff')),
-    makeWavingFlagMat(createBannerTexture('#f6b818', '#18223d')),
-    makeWavingFlagMat(createBannerTexture('#f0649e', '#fff5dc')),
-    makeWavingFlagMat(createBannerTexture('#227438', '#ffd83b')),
-  ];
+  const bannerMats = order.flatMap((_,i) => {
+    const cat = makeWavingFlagMat(createBannerTexture('cats',i,models.armorMap));
+    return dogArmor ? [cat,makeWavingFlagMat(createBannerTexture('dogs',i,dogArmor))] : [cat];
+  });
   const bannerGeo = new THREE.PlaneGeometry(0.65, 1.35, 2, 6);
 
   const lampCoords: Array<[number, number, number]> = [
@@ -2244,7 +2249,11 @@ export function buildTownWorld(models: LoadedModels, maxAnisotropy = 8): TownWor
   const mansardMat = new THREE.MeshStandardMaterial({ color: 0x385272, roughness: 0.46, metalness: 0.28 });
   const skylightMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x8be8ff).multiplyScalar(1.22) });
 
+  const lineup = new THREE.TextureLoader().load('assets/squad/hangar.webp');
+  lineup.colorSpace = THREE.SRGBColorSpace;
+  lineup.anisotropy = maxAnisotropy;
   const billboardMats = [
+    new THREE.MeshBasicMaterial({map: lineup, toneMapped: false}),
     new THREE.MeshBasicMaterial({ map: createBillboardTexture('PAW MART', '#1868e0', '#ffd83b') }),
     new THREE.MeshBasicMaterial({ map: createBillboardTexture('CATNIP CAFE', '#e52521', '#fff5dc') }),
     new THREE.MeshBasicMaterial({ map: createBillboardTexture('MEOW ARCADE', '#6c2bd9', '#52ebff') }),
